@@ -1,0 +1,185 @@
+import type { PoolClient } from 'pg';
+import { AppError, notFound } from '../core/errors.ts';
+import { ENTITY_SCHEMAS, parsePatch, type EntityType } from '../core/ontology.ts';
+import type { Actor, App, Level } from '../core/types.ts';
+import { tx, type Db } from '../db/db.ts';
+import { guard, type Access, type Guarded } from './access.ts';
+import type { Sources } from './sources.ts';
+
+export interface Entity extends Guarded {
+  type: EntityType;
+  data: Record<string, any>;
+  version: number;
+  sourceIds: string[];
+}
+const map = (r: any): Entity => ({ ...guard('entity', r), type: r.type, data: r.data, version: r.version, sourceIds: r.source_ids });
+
+export type PatchResult = { ok: true; entity: Entity } | { ok: false; conflictId: string; fields: string[]; entity: Entity };
+
+export class Entities {
+  constructor(private db: Db, private access: Access, private sources: Sources) {}
+
+  async createWorkspace(actor: Actor, name: string) {
+    return tx(this.db, async (c) => {
+      const { rows } = await c.query('insert into workspaces (name, created_by) values ($1, $2) returning id, name', [name, actor.userId]);
+      await c.query("insert into workspace_members values ($1, $2, 'owner')", [rows[0].id, actor.userId]);
+      return rows[0] as { id: string; name: string };
+    });
+  }
+
+  async addMember(actor: Actor, workspaceId: string, userId: string) {
+    if ((await this.access.requireMember(actor, workspaceId)) !== 'owner') throw new AppError(403, 'forbidden', '只有工作区所有者可以添加成员');
+    await this.db.query("insert into workspace_members values ($1, $2, 'member') on conflict do nothing", [workspaceId, userId]);
+  }
+
+  async create(
+    actor: Actor,
+    workspaceId: string,
+    e: { type: EntityType; projectId?: string; level: Level; data: Record<string, unknown>; sourceIds: string[] },
+  ): Promise<Entity> {
+    await this.access.requireMember(actor, workspaceId);
+    const data = ENTITY_SCHEMAS[e.type].parse(e.data);
+    if (e.type === 'project') {
+      if (e.projectId) throw new AppError(400, 'invalid_project', '项目不能属于另一个项目');
+    } else if (e.projectId) {
+      await this.access.authorize(actor, 'read', 'view', [await this.loadProject(workspaceId, e.projectId)]);
+    }
+    const level = await this.sources.inheritLevel(actor, workspaceId, e.sourceIds, e.level);
+    return tx(this.db, async (c) => {
+      const { rows } = await c.query(
+        `with n as (select gen_random_uuid() as id)
+         insert into entities (id, workspace_id, type, project_id, owner_id, origin_app, level, data, source_ids)
+         select n.id, $1, $2, case when $2 = 'project' then n.id else $3::uuid end, $4, $5, $6, $7, $8::uuid[] from n returning *`,
+        [workspaceId, e.type, e.projectId ?? null, actor.userId, actor.app, level, data, e.sourceIds],
+      );
+      await this.logChange(c, rows[0].id, 1, data, actor);
+      return map(rows[0]);
+    });
+  }
+
+  /** 内部使用：调用方必须随后做权限检查。 */
+  async load(workspaceId: string, id: string): Promise<Entity> {
+    const { rows } = await this.db.query('select * from entities where workspace_id = $1 and id = $2', [workspaceId, id]);
+    if (!rows[0]) throw notFound('实体');
+    return map(rows[0]);
+  }
+
+  async loadProject(workspaceId: string, id: string): Promise<Entity> {
+    const e = await this.load(workspaceId, id);
+    if (e.type !== 'project') throw notFound('项目');
+    return e;
+  }
+
+  async get(actor: Actor, workspaceId: string, id: string): Promise<Entity> {
+    await this.access.requireMember(actor, workspaceId);
+    const e = await this.load(workspaceId, id);
+    await this.access.authorize(actor, 'read', 'view', [e]);
+    return e;
+  }
+
+  async list(actor: Actor, workspaceId: string, f: { type?: EntityType; projectId?: string }): Promise<Entity[]> {
+    await this.access.requireMember(actor, workspaceId);
+    const { rows } = await this.db.query(
+      `select * from entities where workspace_id = $1 and ($2::text is null or type = $2) and ($3::uuid is null or project_id = $3)
+        order by updated_at desc limit 200`,
+      [workspaceId, f.type ?? null, f.projectId ?? null],
+    );
+    return this.access.filter(actor, 'view', rows.map(map), (e) => e);
+  }
+
+  async patch(actor: Actor, workspaceId: string, id: string, baseVersion: number, patch: Record<string, unknown>): Promise<PatchResult> {
+    await this.access.requireMember(actor, workspaceId);
+    const e = await this.load(workspaceId, id);
+    await this.access.authorize(actor, 'write', 'view', [e]);
+    const clean = parsePatch(e.type, patch);
+    return tx(this.db, (c) => this.applyPatch(c, actor, e, baseVersion, clean));
+  }
+
+  /**
+   * 不同字段自动合并；同一字段在 baseVersion 之后被改过，则保存为冲突等人处理。
+   * 调用方已完成授权，并在事务内调用。
+   */
+  async applyPatch(c: PoolClient, actor: Actor, target: Entity, baseVersion: number, patch: Record<string, unknown>): Promise<PatchResult> {
+    const { rows } = await c.query('select * from entities where id = $1 for update', [target.id]);
+    if (!rows[0]) throw notFound('实体');
+    const current = map(rows[0]);
+    if (baseVersion > current.version) throw new AppError(400, 'invalid_version', 'baseVersion 大于当前版本');
+
+    const since = await c.query('select distinct jsonb_object_keys(patch) as k from entity_changes where entity_id = $1 and version > $2', [target.id, baseVersion]);
+    const touched = new Set(since.rows.map((r) => r.k));
+    const fields = Object.keys(patch).filter((k) => touched.has(k) && JSON.stringify(current.data[k]) !== JSON.stringify(patch[k]));
+    if (fields.length) {
+      const { rows: x } = await c.query(
+        `insert into entity_conflicts (workspace_id, entity_id, base_version, current_version, fields, patch, user_id)
+         values ($1,$2,$3,$4,$5,$6,$7) returning id`,
+        [current.workspaceId, current.id, baseVersion, current.version, fields, patch, actor.userId],
+      );
+      return { ok: false, conflictId: x[0].id, fields, entity: current };
+    }
+
+    const { rows: updated } = await c.query(
+      'update entities set data = data || $2::jsonb, version = version + 1, updated_at = now() where id = $1 returning *',
+      [current.id, patch],
+    );
+    await this.logChange(c, current.id, updated[0].version, patch, actor);
+    return { ok: true, entity: map(updated[0]) };
+  }
+
+  async listConflicts(actor: Actor, workspaceId: string, entityId: string) {
+    await this.get(actor, workspaceId, entityId);
+    const { rows } = await this.db.query(
+      `select id, base_version as "baseVersion", current_version as "currentVersion", fields, patch, user_id as "userId", created_at as "createdAt"
+         from entity_conflicts where entity_id = $1 and status = 'open' order by created_at`,
+      [entityId],
+    );
+    return rows;
+  }
+
+  /** apply：以当前最新版本为基础，用冲突里的内容覆盖；discard：放弃。 */
+  async resolveConflict(actor: Actor, workspaceId: string, conflictId: string, choice: 'apply' | 'discard'): Promise<Entity> {
+    await this.access.requireMember(actor, workspaceId);
+    const { rows } = await this.db.query('select entity_id from entity_conflicts where id = $1 and workspace_id = $2', [conflictId, workspaceId]);
+    if (!rows[0]) throw notFound('冲突');
+    const e = await this.load(workspaceId, rows[0].entity_id);
+    await this.access.authorize(actor, 'write', 'view', [e]);
+    return tx(this.db, async (c) => {
+      const { rows: locked } = await c.query('select version from entities where id = $1 for update', [e.id]);
+      const { rows: x } = await c.query("update entity_conflicts set status = $2 where id = $1 and status = 'open' returning patch", [
+        conflictId,
+        choice === 'apply' ? 'applied' : 'discarded',
+      ]);
+      if (!x[0]) throw new AppError(409, 'already_resolved', '该冲突已处理');
+      if (choice === 'discard') return map((await c.query('select * from entities where id = $1', [e.id])).rows[0]);
+      const r = await this.applyPatch(c, actor, e, locked[0].version, x[0].patch);
+      return r.entity;
+    });
+  }
+
+  async relate(actor: Actor, workspaceId: string, fromId: string, type: string, toId: string) {
+    await this.access.requireMember(actor, workspaceId);
+    const [from, to] = [await this.load(workspaceId, fromId), await this.load(workspaceId, toId)];
+    await this.access.authorize(actor, 'write', 'view', [from]);
+    await this.access.authorize(actor, 'read', 'view', [to]);
+    await this.db.query(
+      'insert into relations (workspace_id, from_id, type, to_id, created_by) values ($1,$2,$3,$4,$5) on conflict do nothing',
+      [workspaceId, fromId, type, toId, actor.userId],
+    );
+  }
+
+  /** 只返回两端都可读的关系，避免通过关系泄露实体的存在。 */
+  async relationsOf(actor: Actor, workspaceId: string, id: string) {
+    await this.get(actor, workspaceId, id);
+    const { rows } = await this.db.query(
+      `select r.from_id, r.type as rel, r.to_id, e.* from relations r
+         join entities e on e.id = case when r.from_id = $2 then r.to_id else r.from_id end
+        where r.workspace_id = $1 and (r.from_id = $2 or r.to_id = $2) limit 200`,
+      [workspaceId, id],
+    );
+    const visible = await this.access.filter(actor, 'view', rows, (r) => guard('entity', r));
+    return visible.map((r) => ({ fromId: r.from_id as string, type: r.rel as string, toId: r.to_id as string }));
+  }
+
+  private async logChange(c: PoolClient, id: string, version: number, patch: object, actor: Actor & { app: App }) {
+    await c.query('insert into entity_changes (entity_id, version, patch, user_id, app) values ($1,$2,$3,$4,$5)', [id, version, patch, actor.userId, actor.app]);
+  }
+}

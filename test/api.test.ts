@@ -1,0 +1,93 @@
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import { issueToken } from '../src/http/app.ts';
+import { errorOf, SECRET, setup } from './helpers.ts';
+
+let t: Awaited<ReturnType<typeof setup>>;
+beforeAll(async () => void (t = await setup()));
+afterAll(() => t.db.end());
+
+it('拒绝缺失、伪造和过期的凭证', async () => {
+  const call = (auth?: string) => t.app.request('/v1/workspaces', { method: 'POST', headers: auth ? { authorization: auth } : {}, body: '{"name":"x"}' });
+  expect((await call()).status).toBe(401);
+  expect((await call(`Bearer ${await issueToken('y'.repeat(32), 'ming', 'lokachat')}`)).status).toBe(401);
+  expect((await call(`Bearer ${await issueToken(SECRET, 'ming', 'lokachat', -10)}`)).status).toBe(401);
+  expect((await call(`Bearer ${await issueToken(SECRET, 'ming', 'lokachat')}`)).status).toBe(201);
+});
+
+it('外人看不到工作区是否存在；同事看得到项目，看不到私密内容', async () => {
+  const s = await t.scene();
+  expect((await errorOf(t.client('stranger', 'lokachat').workspace(s.ws).listEntities())).status).toBe(404);
+  await s.chat.addMember('hong');
+  const hong = t.client('hong', 'lokachat').workspace(s.ws);
+  expect((await hong.getEntity(s.project.id)).data.name).toBe('A');
+  const secret = await s.chat.createEntity({ type: 'task', projectId: s.project.id, level: 'L2', data: { title: '私事' } });
+  await s.chat.relate(s.project.id, 'mentions', secret.id);
+  expect((await errorOf(hong.getEntity(secret.id))).details.reason).toBe('private_to_owner');
+  expect((await hong.listEntities()).items.map((e) => e.id)).toEqual([s.project.id]);
+  expect((await hong.relations(s.project.id)).items).toEqual([]);
+  expect((await s.chat.relations(s.project.id)).items).toHaveLength(1);
+  expect((await errorOf(hong.addMember('x'))).status).toBe(403);
+});
+
+it('不能用 A 工作区的权限访问 B 工作区的数据', async () => {
+  const [a, b] = [await t.scene(), await t.scene()];
+  expect((await errorOf(a.chat.getEntity(b.project.id))).status).toBe(404);
+  expect((await errorOf(a.chat.relate(a.project.id, 'mentions', b.project.id))).status).toBe(404);
+});
+
+it('LokaWord 不能给自己开通 LokaChat 的权限', async () => {
+  const s = await t.scene();
+  expect((await errorOf(s.word.grant({ projectId: s.project.id, toApp: 'lokaword', purposes: ['view'], maxLevel: 'L2' }))).status).toBe(403);
+});
+
+it('授权后可读，撤销后立即不可读', async () => {
+  const s = await t.scene();
+  expect((await errorOf(s.word.getEntity(s.project.id))).details.reason).toBe('no_grant');
+  const g = await s.grant();
+  expect((await s.word.getEntity(s.project.id)).id).toBe(s.project.id);
+  await s.word.revokeGrant(g.id);
+  expect((await errorOf(s.word.getEntity(s.project.id))).status).toBe(403);
+});
+
+it('交易所拿不到聊天数据，也不能被授权', async () => {
+  const s = await t.scene();
+  expect((await errorOf(s.chat.grant({ projectId: s.project.id, toApp: 'exchange', purposes: ['view'], maxLevel: 'L0' }))).code).toBe('exchange_isolated');
+  const ex = t.client('ming', 'exchange').workspace(s.ws);
+  expect((await errorOf(ex.getEntity(s.project.id))).details.reason).toBe('exchange_isolated');
+  expect((await ex.listEntities()).items).toEqual([]);
+  expect((await ex.listMemories(s.project.id)).items).toEqual([]);
+});
+
+it('衍生数据自动继承来源的最高级别', async () => {
+  const s = await t.scene();
+  const e = await s.chat.createEntity({ type: 'task', projectId: s.project.id, level: 'L0', data: { title: 'x' }, sourceIds: [s.source.id] });
+  const m = await s.chat.remember({ projectId: s.project.id, content: 'x', level: 'L0', sourceIds: [s.source.id] });
+  expect([e.level, m.level]).toEqual(['L2', 'L2']);
+});
+
+it('L3 和未知字段被拒绝，错误里不回显提交的内容', async () => {
+  const s = await t.scene();
+  const e = await errorOf(s.chat.addSource({ projectId: s.project.id, externalId: 'x', content: '身份证号', level: 'L3' as any }));
+  expect(e.status).toBe(400);
+  expect((await errorOf(s.chat.createEntity({ type: 'project', data: { name: 'A', secret: 'zzz' } }))).status).toBe(400);
+  expect(JSON.stringify(e.details)).not.toContain('身份证号');
+});
+
+it('记忆：修正后只出现新版；删除后新旧都彻底消失', async () => {
+  const s = await t.scene();
+  const old = await s.chat.remember({ projectId: s.project.id, content: '预算是三十万元' });
+  const now = await s.chat.remember({ projectId: s.project.id, content: '预算是五十万元', supersedes: old.id });
+  expect((await s.chat.searchMemories(s.project.id, '预算')).items.map((m) => m.id)).toEqual([now.id]);
+  expect((await errorOf(s.chat.remember({ projectId: s.project.id, content: 'x', supersedes: old.id }))).code).toBe('already_superseded');
+  await s.chat.forget(now.id);
+  expect((await s.chat.listMemories(s.project.id)).items).toEqual([]);
+  expect((await t.db.query('select 1 from memories where project_id = $1', [s.project.id])).rowCount).toBe(0);
+});
+
+it('审计记录拒绝事件，且不含正文', async () => {
+  const s = await t.scene();
+  await errorOf(s.word.getEntity(s.project.id));
+  const { rows } = await t.db.query('select * from access_log where workspace_id = $1', [s.ws]);
+  expect(rows.some((r) => !r.allowed && r.reason === 'no_grant')).toBe(true);
+  expect(JSON.stringify(rows)).not.toContain('机密');
+});
