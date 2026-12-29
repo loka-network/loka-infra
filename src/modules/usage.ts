@@ -1,7 +1,7 @@
 import { AppError } from '../core/errors.ts';
 import type { Queryable } from '../db/db.ts';
 
-export type UsageKind = 'run' | 'extraction';
+export type UsageKind = 'run' | 'extraction' | 'partner_task';
 export type Limits = Record<UsageKind, number>;
 
 /**

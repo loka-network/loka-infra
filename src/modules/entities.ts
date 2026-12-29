@@ -5,6 +5,7 @@ import type { Actor, App, Level } from '../core/types.ts';
 import { tx, type Db } from '../db/db.ts';
 import { decodeCursor, slicePage, type Page, type PageRequest } from '../db/page.ts';
 import { guard, type Access, type Guarded } from './access.ts';
+import { noteChange } from './devices.ts';
 import type { Sources } from './sources.ts';
 
 export interface Entity extends Guarded {
@@ -53,7 +54,7 @@ export class Entities {
          select n.id, $1, $2, case when $2 = 'project' then n.id else $3::uuid end, $4, $5, $6, $7, $8::uuid[] from n returning *`,
         [workspaceId, e.type, e.projectId ?? null, actor.userId, actor.app, level, data, e.sourceIds],
       );
-      await this.logChange(c, rows[0].id, 1, data, actor);
+      await this.logChange(c, rows[0], data, actor);
       return map(rows[0]);
     });
   }
@@ -125,7 +126,7 @@ export class Entities {
       'update entities set data = data || $2::jsonb, version = version + 1, updated_at = now() where id = $1 returning *',
       [current.id, patch],
     );
-    await this.logChange(c, current.id, updated[0].version, patch, actor);
+    await this.logChange(c, updated[0], patch, actor);
     return { ok: true, entity: map(updated[0]) };
   }
 
@@ -183,7 +184,8 @@ export class Entities {
     return visible.map((r) => ({ fromId: r.from_id as string, type: r.rel as string, toId: r.to_id as string }));
   }
 
-  private async logChange(c: PoolClient, id: string, version: number, patch: object, actor: Actor & { app: App }) {
-    await c.query('insert into entity_changes (entity_id, version, patch, user_id, app) values ($1,$2,$3,$4,$5)', [id, version, patch, actor.userId, actor.app]);
+  private async logChange(c: PoolClient, row: any, patch: object, actor: Actor & { app: App }) {
+    await c.query('insert into entity_changes (entity_id, version, patch, user_id, app) values ($1,$2,$3,$4,$5)', [row.id, row.version, patch, actor.userId, actor.app]);
+    await noteChange(c, { item: guard('entity', row), version: row.version });
   }
 }

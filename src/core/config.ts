@@ -2,6 +2,9 @@ import { z } from 'zod';
 
 const blank = (v: unknown) => (v === '' ? undefined : v);
 const opt = <T extends z.ZodType>(s: T) => z.preprocess(blank, s.optional());
+const list = <T extends z.ZodType>(s: T) =>
+  z.preprocess((v) => (typeof v === 'string' ? v.split(',').map((x) => x.trim()).filter(Boolean) : v), z.array(s).default([]));
+const HEX64 = /^[0-9a-f]{64}$/;
 
 const Env = z
   .object({
@@ -17,6 +20,12 @@ const Env = z
     DAILY_EXTRACTION_LIMIT: z.coerce.number().int().min(0).default(200),
     /** Enables GET /internal/stats when set. */
     OPS_TOKEN: opt(z.string().min(24)),
+    /** Comma-separated relay addresses. Change notices and partner tasks are off when empty. */
+    NOSTR_RELAYS: list(z.url({ protocol: /^wss?$/ })),
+    NOSTR_SECRET_KEY: opt(z.string().regex(HEX64, 'Must be 64 lowercase hex characters')),
+    /** Comma-separated public keys that may send tasks to our agent. */
+    NOSTR_PARTNERS: list(z.string().regex(HEX64, 'Each key must be 64 lowercase hex characters')),
+    DAILY_PARTNER_TASK_LIMIT: z.coerce.number().int().min(0).default(100),
     MEMORY_INDEX: z.enum(['postgres', 'mem0']).default('postgres'),
     MODEL_PROVIDER: z.enum(['stub', 'openai-compatible']).default('stub'),
     MODEL_BASE_URL: opt(z.url()),
@@ -29,6 +38,7 @@ const Env = z
     const need = (keys: (keyof typeof e)[], why: string) => {
       for (const k of keys) if (e[k] === undefined) ctx.addIssue({ code: 'custom', path: [k], message: `Required by ${why}` });
     };
+    if (e.NOSTR_RELAYS.length) need(['NOSTR_SECRET_KEY'], 'NOSTR_RELAYS');
     if (e.MODEL_PROVIDER === 'openai-compatible') need(['MODEL_BASE_URL', 'MODEL_API_KEY', 'MODEL_NAME'], 'openai-compatible models');
     if (e.MEMORY_INDEX === 'mem0')
       need(['MODEL_BASE_URL', 'MODEL_API_KEY', 'MODEL_NAME', 'EMBEDDING_MODEL', 'EMBEDDING_DIMS'], 'Mem0');

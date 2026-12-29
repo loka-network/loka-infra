@@ -62,6 +62,25 @@ const state = await ws.getRun(run.id); // poll every second or two until succeed
 await ws.decide(state.suggestion!.id, 'accept');
 ```
 
+## Change notices on a device
+
+```ts
+import { generateSecretKey, getPublicKey } from 'nostr-tools/pure';
+import { watchChanges } from './src/client/nostr.ts';
+
+const secretKey = generateSecretKey(); // once per device; keep it in the device's secure storage
+const { relays, servicePubkey } = await loka.registerDevice(getPublicKey(secretKey), 'My phone');
+
+const watch = watchChanges({
+  relays, servicePubkey, secretKey,
+  onChange: async ({ resource, workspaceId, id }) => {
+    // Fetch the item through the API. On 403 or 404, delete the local copy.
+  },
+});
+```
+
+Notices are hints: they can repeat, arrive late or, rarely, be lost. Reload the list when the app starts.
+
 ## Endpoints
 
 These paths start with `/v1/workspaces/:ws`.
@@ -84,6 +103,7 @@ These paths start with `/v1/workspaces/:ws`.
 | DELETE | `/grants/:id` | Revoke |
 | POST, GET | `/memories` | Create, list |
 | POST | `/memories/search` | Search |
+| GET | `/memories/:id` | Read one. Corrected memories return 404 |
 | DELETE | `/memories/:id` | Delete permanently |
 | POST | `/runs` | Start a run |
 | GET | `/runs/:id` | Progress and suggestion |
@@ -94,6 +114,8 @@ Outside a workspace:
 | Method | Path | Purpose |
 |---|---|---|
 | POST | `/v1/workspaces` | Create a workspace |
+| GET, POST | `/v1/me/devices` | List, register a device for change notices |
+| DELETE | `/v1/me/devices/:pubkey` | Remove a device |
 | GET | `/v1/me/export` | Export the user's data in this app |
 | POST | `/v1/me/erase` | Delete the user's private data in this app. Body: `{ "confirm": "ERASE" }` |
 
@@ -108,5 +130,6 @@ Errors look like `{ "error": { "code", "message", "details" } }`.
 | 401 | `unauthorized` | Get a new token |
 | 403 | `forbidden` with reason `no_grant` | Send the user to the app that holds the data to grant access |
 | 409 | `conflict` | Show both versions and let the user choose |
+| 404 | `nostr_disabled` | Change notices are off on this server; load data normally |
 | 409 | `level_too_low` | Use an L2 document |
 | 429 | `daily_limit_reached` | Tell the user to try again tomorrow. Limits reset at 00:00 UTC |

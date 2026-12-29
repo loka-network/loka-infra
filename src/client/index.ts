@@ -1,6 +1,7 @@
 import type { EntityType } from '../core/ontology.ts';
 import type { Action, App, Grant, Level, Purpose } from '../core/types.ts';
 import type { Candidate } from '../modules/candidates.ts';
+import type { Device } from '../modules/devices.ts';
 import type { Entity } from '../modules/entities.ts';
 import type { Memory } from '../modules/memories.ts';
 import type { Run, Step, Suggestion } from '../modules/runs.ts';
@@ -34,6 +35,11 @@ export class LokaClient {
   exportMyData = () => this.call<Record<string, unknown>>('GET', '/v1/me/export');
   eraseMyData = () => this.call<{ deleted: Record<string, number> }>('POST', '/v1/me/erase', { confirm: 'ERASE' });
 
+  /** Registers a device key for change notices; see src/client/nostr.ts. The secret key stays on the device. */
+  registerDevice = (pubkey: string, label: string) => this.call<{ servicePubkey: string; relays: string[] }>('POST', '/v1/me/devices', { pubkey, label });
+  listDevices = () => this.call<Items<Device>>('GET', '/v1/me/devices');
+  removeDevice = (pubkey: string) => this.call<void>('DELETE', `/v1/me/devices/${pubkey}`);
+
   workspace(ws: string) {
     const at = <T>(method: string, path: string, body?: unknown) => this.call<T>(method, `/v1/workspaces/${ws}${path}`, body);
     return {
@@ -52,6 +58,7 @@ export class LokaClient {
       listGrants: () => at<Items<Grant>>('GET', '/grants'),
       revokeGrant: (id: string) => at<void>('DELETE', `/grants/${id}`),
       remember: (m: { projectId: string; content: string; level?: Level; sourceIds?: string[]; supersedes?: string }) => at<Json<Memory>>('POST', '/memories', m),
+      getMemory: (id: string) => at<Json<Memory>>('GET', `/memories/${id}`),
       listMemories: (projectId: string, q: Paging = {}) => at<Paged<Memory>>('GET', `/memories?${query({ ...q, projectId })}`),
       extractMemories: (sourceId: string) => at<{ status: 'queued' | 'succeeded' }>('POST', `/sources/${sourceId}/extract-memories`),
       listCandidates: (projectId: string) => at<Items<Candidate>>('GET', `/memory-candidates?${query({ projectId })}`),

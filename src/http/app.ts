@@ -59,6 +59,7 @@ const Body = {
   }),
   search: z.strictObject({ projectId: id, query: z.string().trim().min(1).max(1000), limit: z.number().int().min(1).max(50).default(10) }),
   candidate: z.strictObject({ choice: z.enum(['accept', 'reject']), content: z.string().trim().min(1).max(5000).optional() }),
+  device: z.strictObject({ pubkey: z.string().regex(/^[0-9a-f]{64}$/, 'Must be 64 lowercase hex characters'), label: z.string().trim().min(1).max(100) }),
   erase: z.strictObject({ confirm: z.literal('ERASE') }),
   run: z.strictObject({
     documentId: id,
@@ -124,6 +125,13 @@ export function createApp(s: Services, jwtSecret: string, opsToken?: string) {
     return c.json({ deleted: await s.account.erase(c.var.actor) });
   });
 
+  app.get('/v1/me/devices', async (c) => c.json({ items: await s.devices.list(c.var.actor) }));
+  app.post('/v1/me/devices', async (c) => c.json(await s.devices.register(c.var.actor, await body(c, Body.device)), 201));
+  app.delete('/v1/me/devices/:pubkey', async (c) => {
+    await s.devices.remove(c.var.actor, c.req.param('pubkey'));
+    return c.body(null, 204);
+  });
+
   const w = new Hono<{ Variables: { actor: Actor } }>();
   const ws = (c: { req: { param(k: string): string | undefined } }) => param(c.req.param('ws'));
   const project = (a: Actor, workspaceId: string, pid: string) => s.access.requireMember(a, workspaceId).then(() => s.entities.loadProject(workspaceId, pid));
@@ -182,6 +190,7 @@ export function createApp(s: Services, jwtSecret: string, opsToken?: string) {
     const b = await body(c, Body.search);
     return c.json({ items: await s.memories.search(c.var.actor, await project(c.var.actor, ws(c), b.projectId), b.query, b.limit, 'view') });
   });
+  w.get('/memories/:id', async (c) => c.json(await s.memories.get(c.var.actor, ws(c), param(c.req.param('id')))));
   w.delete('/memories/:id', async (c) => {
     await s.memories.forget(c.var.actor, ws(c), param(c.req.param('id')));
     return c.body(null, 204);

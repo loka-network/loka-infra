@@ -66,6 +66,13 @@ Data cannot move between the exchange and the other apps **in either direction**
 - **Documents and memories generated from a deleted source are not deleted automatically.** The interface must tell the user.
 - Backups are outside this system. Their retention period must be part of the privacy policy.
 
+## What leaves through Nostr
+
+- Change notices contain ids, a version and whether the item was deleted. They never contain titles or text, and are sent only to devices whose user could open the item in that app at that moment.
+- Relays see the recipient's public key, the size, and when they received the message. They do not see the sender or the content.
+- Notices are not written to the access log, because nobody has read the item yet. Fetching it through the API is logged.
+- Partner tasks use only the text the partner sent. They cannot reach workspaces, documents or memories. The text is deleted from our database when the task ends.
+
 ## Agent safety
 
 - Agents in this framework **have no tools**. They cannot browse, send messages or edit documents.

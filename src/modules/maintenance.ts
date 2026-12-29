@@ -15,7 +15,9 @@ export class Maintenance {
       return {
         memories,
         sources: await n('delete from sources where expires_at <= now()'),
-        jobs: await n("delete from outbox where status = 'done' and created_at < now() - $1 * interval '1 day'", [keepDays]),
+        jobs: await n("delete from outbox where (status = 'done' or (status = 'dead' and topic = 'nostr.publish')) and created_at < now() - $1 * interval '1 day'", [keepDays]),
+        // Must outlive the 24 hours in which a request is accepted, or it could run twice
+        partnerTasks: await n("delete from partner_tasks where status <> 'queued' and created_at < now() - interval '30 days'"),
         usage: await n("delete from usage_daily where day < current_date - 90"),
       };
     });

@@ -59,13 +59,22 @@ export class Access {
     return items.filter((_, i) => decisions[i]!.allowed);
   }
 
+  /** For background notices that carry only an id. Not logged, because nobody reads the item here. */
+  async couldRead(actor: Actor, item: Guarded): Promise<boolean> {
+    return decide(actor, 'read', 'view', item, await this.activeGrants(actor, item.workspaceId)).allowed;
+  }
+
+  private async activeGrants(actor: Actor, workspaceId: string): Promise<Grant[]> {
+    const { rows } = await this.db.query('select * from grants where workspace_id = $1 and user_id = $2 and revoked_at is null', [workspaceId, actor.userId]);
+    return rows.map(toGrant);
+  }
+
   private async evaluate(actor: Actor, action: Action, purpose: Purpose, items: Guarded[], onlyLogAllowed = false): Promise<Decision[]> {
     const workspaceId = items[0]?.workspaceId;
     if (!workspaceId) return [];
     if (items.some((i) => i.workspaceId !== workspaceId)) throw new Error('All items must belong to the same workspace');
     await this.requireMember(actor, workspaceId);
-    const { rows } = await this.db.query('select * from grants where workspace_id = $1 and user_id = $2 and revoked_at is null', [workspaceId, actor.userId]);
-    const grants = rows.map(toGrant);
+    const grants = await this.activeGrants(actor, workspaceId);
     const decisions = items.map((i) => decide(actor, action, purpose, i, grants));
 
     const log = items.flatMap((i, n) => {

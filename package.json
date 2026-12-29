@@ -11,6 +11,7 @@
     "dev": "tsx --env-file-if-exists=.env scripts/dev.ts",
     "demo": "tsx scripts/demo.ts",
     "token": "tsx --env-file-if-exists=.env scripts/token.ts",
+    "announce": "tsx --env-file-if-exists=.env scripts/announce.ts",
     "migrate": "tsx --env-file-if-exists=.env src/main/migrate.ts",
     "start:api": "tsx --env-file-if-exists=.env src/main/api.ts",
     "start:worker": "tsx --env-file-if-exists=.env src/main/worker.ts",
@@ -32,11 +33,15 @@
     "@electric-sql/pglite": "^0.6.4",
     "@electric-sql/pglite-pgvector": "^0.2.0",
     "@electric-sql/pglite-socket": "^0.3.5",
+    "@nostr-relay/common": "^0.0.41",
+    "@nostr-relay/core": "^0.0.41",
     "@types/node": "^24.19.5",
     "@types/pg": "^8.23.1",
+    "@types/ws": "^8.18.2",
     "embedded-postgres": "^18.7.0-beta.19",
     "typescript": "^7.1.2",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "ws": "^8.23.4"
   },
   "allowScripts": {
     "@embedded-postgres/darwin-arm64": true,

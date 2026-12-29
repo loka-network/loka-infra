@@ -47,11 +47,12 @@ flowchart TB
 
   model["AI model service"]
 
-  subgraph net["Exchange network"]
+  subgraph net["Nostr"]
     direction LR
-    gw["Nostr gateway<br/>encrypted notices only"]
-    relay["Relay<br/>LAN or public"]
-    device["User's other devices"]
+    gw["Gateway in the worker<br/>encrypts, sends, receives"]
+    relay["Relay<br/>private, LAN or public"]
+    device["User's devices"]
+    partner["Partner organizations"]
   end
 
   chat --> auth
@@ -69,17 +70,19 @@ flowchart TB
   dag & ext --> model
   idx --> vec
   idx -- "embeddings" --> model
-  outbox -.-> gw -.-> relay -.-> device
-  device -. "fetches content" .-> auth
+  disp --> gw
+  gw -- "change notices<br/>without content" --> relay --> device
+  relay <-- "tasks and results" --> partner
+  device -- "fetches content" --> auth
 
   classDef plan stroke-dasharray:5 5
-  class mobile,exch,gw,relay,device plan
+  class mobile,exch plan
 ```
 
 Three rules matter most:
 
 1. **Every read and write passes the access policy.** Apps and agents follow the same rules.
-2. **Postgres is the source of truth.** The memory index and Nostr notices can be lost and rebuilt.
+2. **Postgres is the source of truth.** The memory index can be rebuilt, and a lost Nostr notice only delays an update.
 3. **AI only proposes.** Documents and memories change after the user accepts.
 
 ## How a run works
@@ -167,7 +170,7 @@ erDiagram
   runs ||--o| suggestions : "produces"
 ```
 
-Three tables stand alone: `outbox` (jobs), `access_log` (audit) and `usage_daily` (limits). A project is an entity too.
+Five tables stand alone: `outbox` (jobs), `access_log` (audit), `usage_daily` (limits), `devices` (notice keys) and `partner_tasks` (work for partners). A project is an entity too.
 
 Entities are `person`, `project`, `document` and `task`, defined in `src/core/ontology.ts`. Memory is the fifth kind and has its own table because it needs search. Relations are `belongs_to`, `mentions`, `assigned_to` and `derived_from`.
 
@@ -175,7 +178,7 @@ The project is the unit of sharing: grants are given per project, and every sour
 
 ## Device, LAN and cloud
 
-This is the target. **Only the cloud part exists today**; devices and LAN nodes come in phase 2.
+This is the target. **The cloud API, worker and database exist today, and the worker can already use any relay**. The mobile app and LAN nodes come in phase 2.
 
 ```mermaid
 flowchart LR
@@ -223,7 +226,7 @@ LAN and cloud are meant to run the same code. Each run is scheduled by one side 
 | Memory search | Keywords, or Mem0 with pgvector | Proposes ids only; can be rebuilt |
 | Parallel work | In-process, or Hatchet | Both run the same step code |
 | Live document editing | Planned: Yjs and Hocuspocus | Not started |
-| Cross-device notices | Planned: Nostr | Event format only |
+| Change notices and partner tasks | Nostr | Tested with a local relay; see [Nostr](nostr.md) |
 
 One repository and one package, running as two processes: API and worker. Splitting it into more services now would only add cost.
 
@@ -240,6 +243,8 @@ One repository and one package, running as two processes: API and worker. Splitt
 | The user clicks twice | The same `idempotencyKey` returns the same run |
 | The user edits the text during a run | Accepting the suggestion creates a conflict and never overwrites the user's text |
 | A memory is deleted while being indexed | Work on one memory is serialized, and search results are checked against `memories` |
+| A relay is slow or down | Sending has its own queue lane, so other work continues. Each event is retried for about 15 minutes |
+| A partner task arrives several times | One row per partner and task id, so it runs once |
 | Too much work | Workers claim only what they can start. Daily limits apply per user. With Hatchet, each user runs at most 2 at once |
 
 **The guarantee is one result, not one model call.** If a worker crashes after the model answers but before the result is saved, that step calls the model again and costs extra.

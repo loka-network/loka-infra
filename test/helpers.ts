@@ -8,13 +8,15 @@ import type { DispatcherOptions } from '../src/db/outbox.ts';
 import { createApp, issueToken } from '../src/http/app.ts';
 import { PostgresIndex, type MemoryIndex } from '../src/modules/memory-index.ts';
 import { stubModel, type Model } from '../src/runtime/model.ts';
+import type { NostrIdentity } from '../src/modules/devices.ts';
+import type { Limits } from '../src/modules/usage.ts';
 import { InlineRunner } from '../src/runtime/runner.ts';
 import { createDispatcher, createServices } from '../src/services.ts';
 
 export const SECRET = 'test-secret-test-secret-test-secret';
 
 /** Each test file gets its own database. */
-export async function setup(o: { model?: Model; index?: MemoryIndex; dispatcher?: Partial<DispatcherOptions> } = {}) {
+export async function setup(o: { model?: Model; index?: MemoryIndex; dispatcher?: Partial<DispatcherOptions>; nostr?: NostrIdentity; limits?: Partial<Limits> } = {}) {
   const name = `t_${randomUUID().replaceAll('-', '')}`;
   const admin = new pg.Client(inject('pgUrl'));
   await admin.connect();
@@ -25,7 +27,7 @@ export async function setup(o: { model?: Model; index?: MemoryIndex; dispatcher?
   const url = u.toString();
   const db = createDb(url, 20);
   await migrate(db);
-  const services = createServices(db, { index: o.index ?? new PostgresIndex(db), model: o.model ?? stubModel });
+  const services = createServices(db, { index: o.index ?? new PostgresIndex(db), model: o.model ?? stubModel, nostr: o.nostr, limits: o.limits });
   const dispatcher = () => createDispatcher(services, new InlineRunner(services.runs), { pollMs: 20, backoffMs: 10, ...o.dispatcher });
   const app = createApp(services, SECRET);
   const client = (user: string, a: App) =>

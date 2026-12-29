@@ -1,9 +1,14 @@
+import type { VerifiedEvent } from 'nostr-tools/pure';
+import type { ChangedItem } from '../modules/devices.ts';
 import type { Db, Queryable } from './db.ts';
 
 export type Topics = {
   'run.requested': { runId: string };
   'memory.sync': { memoryId: string };
   'memory.extract': { sourceId: string };
+  'nostr.notify': ChangedItem;
+  'nostr.publish': { event: VerifiedEvent };
+  'partner.task': { partner: string; taskId: string };
 };
 export type Topic = keyof Topics;
 
@@ -17,22 +22,26 @@ export interface Job {
 }
 
 /** Pass the connection of the business transaction, so both writes happen or neither does. */
-export async function enqueue<T extends Topic>(c: Queryable, topic: T, payload: Topics[T]) {
-  await c.query('insert into outbox (topic, payload) values ($1, $2)', [topic, payload]);
+export async function enqueue<T extends Topic>(c: Queryable, topic: T, payload: Topics[T], maxAttempts = 5) {
+  await c.query('insert into outbox (topic, payload, max_attempts) values ($1, $2, $3)', [topic, payload, maxAttempts]);
 }
 
+/** Sending has its own lane, so a slow or unreachable relay never holds up other work. */
+export type Lane = 'main' | 'publish';
+
 /** SKIP LOCKED lets many workers claim without overlap. Jobs with an expired lease are claimed again. */
-export async function claim(db: Queryable, limit: number, leaseMs: number): Promise<Job[]> {
+export async function claim(db: Queryable, limit: number, leaseMs: number, lane: Lane = 'main'): Promise<Job[]> {
   const { rows } = await db.query(
     `update outbox set status = 'leased', attempts = attempts + 1, fence = fence + 1,
             lease_until = now() + $2 * interval '1 millisecond'
       where id in (
         select id from outbox
-         where (status = 'pending' and available_at <= now())
-            or (status = 'leased' and lease_until < now())
+         where ((status = 'pending' and available_at <= now())
+             or (status = 'leased' and lease_until < now()))
+           and (topic = 'nostr.publish') = $3
          order by id limit $1 for update skip locked)
       returning id, topic, payload, attempts, max_attempts, fence`,
-    [limit, leaseMs],
+    [limit, leaseMs, lane === 'publish'],
   );
   return rows;
 }
@@ -60,6 +69,7 @@ export interface DispatcherOptions {
   handle: (job: Job) => Promise<void>;
   /** Called when retries run out, to mark the business record as failed. */
   onDead?: (job: Job) => Promise<void>;
+  lane?: Lane;
   concurrency?: number;
   leaseMs?: number;
   pollMs?: number;
@@ -92,7 +102,7 @@ export class Dispatcher {
       const free = concurrency - this.running.size;
       try {
         // Claim only what can start now; this is the backpressure
-        const jobs = free > 0 ? await claim(this.db, free, leaseMs) : [];
+        const jobs = free > 0 ? await claim(this.db, free, leaseMs, this.o.lane) : [];
         got = jobs.length;
         for (const j of jobs) {
           const p = this.process(j, leaseMs)

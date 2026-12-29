@@ -4,6 +4,7 @@ import { tx, type Db, type Queryable } from '../db/db.ts';
 import { enqueue } from '../db/outbox.ts';
 import { decodeCursor, slicePage, type Page, type PageRequest } from '../db/page.ts';
 import { guard, type Access, type Guarded } from './access.ts';
+import { noteChange } from './devices.ts';
 import type { MemoryIndex } from './memory-index.ts';
 import type { Sources } from './sources.ts';
 
@@ -50,8 +51,24 @@ export class Memories {
       [m.workspaceId, m.projectId, m.ownerId, m.app, m.level, m.content, m.sourceIds, m.supersedes ?? null, m.expiresAt ?? null],
     );
     await enqueue(c, 'memory.sync', { memoryId: rows[0].id });
-    if (m.supersedes) await enqueue(c, 'memory.sync', { memoryId: m.supersedes });
-    return map(rows[0]);
+    const created = map(rows[0]);
+    await noteChange(c, { item: created });
+    if (m.supersedes) {
+      await enqueue(c, 'memory.sync', { memoryId: m.supersedes });
+      const old = await c.query('select * from memories where id = $1', [m.supersedes]);
+      await noteChange(c, { item: guard('memory', old.rows[0]), deleted: true });
+    }
+    return created;
+  }
+
+  /** Corrected and expired memories count as gone. */
+  async get(actor: Actor, workspaceId: string, id: string): Promise<Memory> {
+    await this.access.requireMember(actor, workspaceId);
+    const { rows } = await this.db.query(`select m.* from memories m where workspace_id = $1 and id = $2 and ${LIVE}`, [workspaceId, id]);
+    if (!rows[0]) throw notFound('Memory');
+    const m = map(rows[0]);
+    await this.access.authorize(actor, 'read', 'view', [m]);
+    return m;
   }
 
   async list(actor: Actor, project: Guarded, p: PageRequest): Promise<Page<Memory>> {
@@ -91,10 +108,13 @@ export class Memories {
       `with recursive chain as (
          select id, supersedes from memories where id = any($1::uuid[])
          union select o.id, o.supersedes from memories o join chain on o.id = chain.supersedes)
-       delete from memories where id in (select id from chain) returning id`,
+       delete from memories where id in (select id from chain) returning *`,
       [ids],
     );
-    for (const r of rows) await enqueue(c, 'memory.sync', { memoryId: r.id });
+    for (const r of rows) {
+      await enqueue(c, 'memory.sync', { memoryId: r.id });
+      if (ids.includes(r.id)) await noteChange(c, { item: guard('memory', r), deleted: true });
+    }
     return rows.length;
   }
 

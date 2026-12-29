@@ -12,12 +12,15 @@ Done and covered by automated tests:
 - [x] Daily limits per user for runs and extractions
 - [x] Data export, erasure and automatic cleanup of expired data
 - [x] Operational statistics
+- [x] Nostr: encrypted change notices to devices, and tasks from partner organizations
 - [x] HTTP API, paging, client and demo
 
 Remaining:
 
 - [ ] Connect the real accounts and screens of LokaChat and LokaWord
 - [ ] Check output quality with a real AI model
+- [ ] Deploy a Nostr relay and test with it (tests use a local relay built on a separate library)
+- [ ] Choose the shared ontology engine, then add entity and relation extraction by AI
 - [ ] Run on Hatchet (the code is written and type checked, but has never been executed)
 - [ ] Try the Docker Compose file (never executed)
 
@@ -37,7 +40,6 @@ Remaining:
 - Mobile app that holds the user's keys
 - End-to-end encrypted private space
 - Live document editing with Yjs
-- Nostr change notices
 - LAN nodes that keep working offline
 
 ## Phase 3

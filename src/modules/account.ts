@@ -21,6 +21,7 @@ export class Account {
       memories: await own(`select ${cols}, content, supersedes from memories where owner_id = $1 and origin_app = $2 order by created_at`),
       memoryCandidates: await own(`select ${cols}, content, status from memory_candidates where owner_id = $1 and origin_app = $2 order by created_at`),
       runs: await own('select id, workspace_id, document_id, instruction, status, created_at from runs where user_id = $1 and app = $2 order by created_at'),
+      devices: await own('select pubkey, label, created_at from devices where user_id = $1 and app = $2 order by created_at'),
       grants: await own('select id, workspace_id, project_id, from_app, to_app, purposes, max_level, expires_at, revoked_at from grants where user_id = $1 and from_app = $2 order by created_at'),
     };
   }
@@ -40,6 +41,7 @@ export class Account {
         runs: await del('delete from runs where user_id = $1 and app = $2'),
         sources: await del('delete from sources where owner_id = $1 and origin_app = $2'),
         conflicts: await del('delete from entity_conflicts x using entities e where e.id = x.entity_id and x.user_id = $1 and e.origin_app = $2'),
+        devices: await del('delete from devices where user_id = $1 and app = $2'),
         grants: await del('delete from grants where user_id = $1 and (from_app = $2 or to_app = $2)'),
         entities:
           (await del("delete from entities where owner_id = $1 and origin_app = $2 and level = 'L2' and type <> 'project'")) +

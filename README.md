@@ -2,7 +2,7 @@
 
 The shared layer that lets LokaChat, LokaWord and future apps use the same projects, documents and memories with the user's permission, and lets several AI agents work in parallel.
 
-> **Status: phase 1, backend complete enough to integrate, not production ready.** The full flow runs locally and is tested. The real products and a real AI model are not connected yet. See the [roadmap](docs/roadmap.md).
+> **Status: phase 1, backend complete enough to integrate, not production ready.** The full flow runs locally and is tested. The real products, a real AI model and a deployed Nostr relay are not connected yet. See the [roadmap](docs/roadmap.md).
 
 ## Quick start
 
@@ -71,11 +71,12 @@ flowchart TB
 
   model["AI model service"]
 
-  subgraph net["Exchange network"]
+  subgraph net["Nostr"]
     direction LR
-    gw["Nostr gateway<br/>encrypted notices only"]
-    relay["Relay<br/>LAN or public"]
-    device["User's other devices"]
+    gw["Gateway in the worker<br/>encrypts, sends, receives"]
+    relay["Relay<br/>private, LAN or public"]
+    device["User's devices"]
+    partner["Partner organizations"]
   end
 
   chat --> auth
@@ -93,11 +94,13 @@ flowchart TB
   dag & ext --> model
   idx --> vec
   idx -- "embeddings" --> model
-  outbox -.-> gw -.-> relay -.-> device
-  device -. "fetches content" .-> auth
+  disp --> gw
+  gw -- "change notices<br/>without content" --> relay --> device
+  relay <-- "tasks and results" --> partner
+  device -- "fetches content" --> auth
 
   classDef plan stroke-dasharray:5 5
-  class mobile,exch,gw,relay,device plan
+  class mobile,exch plan
 ```
 
 More diagrams (run sequence, access decision, data model, deployment) are in [Architecture](docs/architecture.md).
@@ -105,8 +108,9 @@ More diagrams (run sequence, access decision, data model, deployment) are in [Ar
 | Folder | Contents |
 |---|---|
 | `src/core` | Access policy, data levels, ontology, configuration |
-| `src/modules` | Access, entities, sources, memories, runs, usage limits, account data |
-| `src/runtime` | AI model, parallel execution, Hatchet, Nostr |
+| `src/modules` | Access, entities, sources, memories, runs, devices, partner tasks, usage limits, account data |
+| `src/runtime` | AI model, parallel execution, Hatchet |
+| `src/nostr` | Message formats, encryption and relay connections |
 | `src/db` | Connections, migrations, outbox, paging |
 | `src/http`, `src/client` | HTTP API and the client the apps use |
 | `migrations` | Database schema |
@@ -125,5 +129,6 @@ More diagrams (run sequence, access decision, data model, deployment) are in [Ar
 |---|---|
 | `npm run check` | Type check and all tests |
 | `npm run migrate` | Apply migrations to `DATABASE_URL` |
+| `npm run announce -- "<name>" "<about>"` | Publish a public listing of our agent to the configured relays |
 | `npm run start:api` | Start the API only |
 | `npm run start:worker` | Start a worker; run as many as you need |
