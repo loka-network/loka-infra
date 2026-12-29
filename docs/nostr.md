@@ -42,8 +42,6 @@ Nostr 只负责跨设备、跨组织的交换，不做内部数据库、任务�
 
 NIP-90 已被官方仓库标为 unrecommended，建议改用针对具体场景的小规范。等有第一个真实的外部合作方时再定义。
 
-可以参考 Buzz 仓库里的草案，它们不是 Nostr 官方标准：[Agent 授权](https://github.com/block/buzz/blob/main/docs/nips/NIP-OA.md)、[Agent 记忆](https://github.com/block/buzz/blob/main/docs/nips/NIP-AE.md)。
-
 ## 什么时候提交正式 NIP
 
 官方要求在适用时至少有两个客户端和一个 Relay 完整实现。先在自己的产品里用稳，再考虑提交。

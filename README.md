@@ -26,14 +26,80 @@ npm run token -- ming lokachat       # 生成一个开发用的登录凭证
 
 ## 整体结构
 
-```text
-LokaChat ─┐
-LokaWord ─┼─→ API ─→ 授权检查 ─→ 本体 / 记忆 / 片段 ─→ Postgres
-App ──────┘                                              │ 同一事务写入 outbox
-                                                         ▼
-                                     worker ─→ 并行任务（进程内 或 Hatchet）
-                                            └→ 记忆索引（关键词 或 Mem0）
+实线已实现，虚线为计划中的部分。LokaChat 和 LokaWord 的接口已就绪，但产品本身还没有接入。
+
+```mermaid
+flowchart TB
+  subgraph apps["应用层"]
+    direction LR
+    chat["LokaChat 网页"]
+    word["LokaWord 网页"]
+    mobile["手机 App"]
+    exch["现金流交易所<br/>账本与撮合独立"]
+  end
+
+  subgraph api["接入层：API 进程"]
+    direction LR
+    auth["登录凭证验证"]
+    http["HTTP 接口"]
+  end
+
+  subgraph core["基建核心"]
+    policy{{"授权检查<br/>默认拒绝，每次读写必经"}}
+    direction LR
+    onto["本体<br/>人、项目、文档、任务、关系"]
+    mem["记忆"]
+    src["原文片段"]
+    runs["任务与修改建议"]
+  end
+
+  subgraph data["数据层：Postgres"]
+    direction LR
+    facts[("业务数据<br/>唯一事实来源")]
+    audit[("访问审计<br/>不含正文")]
+    outbox[("Outbox<br/>待执行任务")]
+    vec[("pgvector<br/>可重建的索引")]
+  end
+
+  subgraph work["执行层：Worker 进程，可多个"]
+    direction LR
+    disp["任务领取<br/>租约、续租、重试"]
+    dag["并行步骤<br/>进程内 或 Hatchet"]
+    idx["记忆索引<br/>关键词 或 Mem0"]
+  end
+
+  model["AI 模型服务"]
+
+  subgraph net["交换层"]
+    direction LR
+    gw["Nostr 事件网关<br/>只发加密的更新通知"]
+    relay["Relay<br/>局域网 或 公网"]
+    device["用户的其他设备"]
+  end
+
+  chat --> auth
+  word --> auth
+  mobile -.-> auth
+  exch -. "只发布获准披露的结果" .-> auth
+  auth --> http --> policy
+  policy --> onto & mem & src & runs
+  policy --> audit
+  onto & mem & src & runs --> facts
+  mem & runs -- "同一事务" --> outbox
+  outbox --> disp
+  disp --> dag & idx
+  dag -- "每步重新检查授权" --> policy
+  dag --> model
+  idx --> vec
+  idx -- "生成向量" --> model
+  outbox -.-> gw -.-> relay -.-> device
+  device -. "收到通知后取内容" .-> auth
+
+  classDef plan stroke-dasharray:5 5
+  class mobile,exch,gw,relay,device plan
 ```
+
+任务流程、授权判断、数据结构和部署形态的图，见[架构与并发](docs/architecture.md)。
 
 | 目录 | 内容 |
 |---|---|
