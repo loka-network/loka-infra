@@ -1,128 +1,129 @@
-# Loka 基建层
+# Loka Infrastructure
 
-让 LokaChat、LokaWord 和之后的 App，在用户授权下共享项目、文档和记忆，并让多个 Agent 并行干活。
+The shared layer that lets LokaChat, LokaWord and future apps use the same projects, documents and memories with the user's permission, and lets several AI agents work in parallel.
 
-> **状态：第一期框架。** 主流程可以在本机跑通，但还没有接入真实产品，也不能直接上生产。见[上线前必须完成](docs/roadmap.md#上线前必须完成)。
+> **Status: phase 1, backend complete enough to integrate, not production ready.** The full flow runs locally and is tested. The real products and a real AI model are not connected yet. See the [roadmap](docs/roadmap.md).
 
-## 五分钟跑起来
+## Quick start
 
-需要 Node.js 22.12 以上，不需要 Docker。
+Requires Node.js 22.12 or later. Docker is not needed.
 
 ```bash
 npm install
 npm run demo
 ```
 
-`demo` 会用临时数据库完整走一遍：LokaChat 保存聊天片段 → 未授权时 LokaWord 被拒绝 → 用户授权一次 → 3 个步骤并行生成文档 → 用户接受建议。
+The demo uses a temporary database and walks through the whole flow: LokaChat saves a message, LokaWord is denied without a grant, the user grants access once, three steps draft a document in parallel, and the user accepts the result.
 
-启动本地服务：
+To run the service locally:
 
 ```bash
-npm run dev                          # 数据库、API、worker 一起启动，地址 http://localhost:8787
-npm run token -- ming lokachat       # 生成一个开发用的登录凭证
+npm run dev                       # database, API and worker at http://localhost:8787
+npm run token -- ming lokachat    # creates a development access token
 ```
 
-默认使用 stub 模型，**不会调用真实 AI**，输出只是把材料按格式拼起来。接入真实模型见 [.env.example](.env.example)。
+The default model is a stub: it **does not call any AI** and only arranges the input in a fixed format. See [.env.example](.env.example) to connect a real model.
 
-## 整体结构
+## Architecture
 
-实线已实现，虚线为计划中的部分。LokaChat 和 LokaWord 的接口已就绪，但产品本身还没有接入。
+Solid lines are implemented; dashed lines are planned. The API for LokaChat and LokaWord is ready, but the products themselves are not connected yet.
 
 ```mermaid
 flowchart TB
-  subgraph apps["应用层"]
+  subgraph apps["Applications"]
     direction LR
-    chat["LokaChat 网页"]
-    word["LokaWord 网页"]
-    mobile["手机 App"]
-    exch["现金流交易所<br/>账本与撮合独立"]
+    chat["LokaChat web"]
+    word["LokaWord web"]
+    mobile["Mobile app"]
+    exch["Cash flow exchange<br/>separate ledger and matching"]
   end
 
-  subgraph api["接入层：API 进程"]
+  subgraph api["API process"]
     direction LR
-    auth["登录凭证验证"]
-    http["HTTP 接口"]
+    auth["Token check"]
+    http["HTTP API"]
   end
 
-  subgraph core["基建核心"]
-    policy{{"授权检查<br/>默认拒绝，每次读写必经"}}
+  subgraph core["Core"]
+    policy{{"Access policy<br/>denies by default"}}
     direction LR
-    onto["本体<br/>人、项目、文档、任务、关系"]
-    mem["记忆"]
-    src["原文片段"]
-    runs["任务与修改建议"]
+    onto["Ontology<br/>people, projects,<br/>documents, tasks"]
+    mem["Memories and<br/>candidates"]
+    src["Sources"]
+    runs["Runs and<br/>suggestions"]
   end
 
-  subgraph data["数据层：Postgres"]
+  subgraph data["Postgres"]
     direction LR
-    facts[("业务数据<br/>唯一事实来源")]
-    audit[("访问审计<br/>不含正文")]
-    outbox[("Outbox<br/>待执行任务")]
-    vec[("pgvector<br/>可重建的索引")]
+    facts[("Business data<br/>source of truth")]
+    audit[("Access log<br/>no content")]
+    outbox[("Outbox<br/>jobs to run")]
+    vec[("pgvector<br/>rebuildable index")]
   end
 
-  subgraph work["执行层：Worker 进程，可多个"]
+  subgraph work["Worker process, one or many"]
     direction LR
-    disp["任务领取<br/>租约、续租、重试"]
-    dag["并行步骤<br/>进程内 或 Hatchet"]
-    idx["记忆索引<br/>关键词 或 Mem0"]
+    disp["Job dispatcher<br/>leases and retries"]
+    dag["Parallel steps<br/>in-process or Hatchet"]
+    ext["Memory extraction"]
+    idx["Memory index<br/>keywords or Mem0"]
   end
 
-  model["AI 模型服务"]
+  model["AI model service"]
 
-  subgraph net["交换层"]
+  subgraph net["Exchange network"]
     direction LR
-    gw["Nostr 事件网关<br/>只发加密的更新通知"]
-    relay["Relay<br/>局域网 或 公网"]
-    device["用户的其他设备"]
+    gw["Nostr gateway<br/>encrypted notices only"]
+    relay["Relay<br/>LAN or public"]
+    device["User's other devices"]
   end
 
   chat --> auth
   word --> auth
   mobile -.-> auth
-  exch -. "只发布获准披露的结果" .-> auth
+  exch -. "approved results only" .-> auth
   auth --> http --> policy
   policy --> onto & mem & src & runs
   policy --> audit
   onto & mem & src & runs --> facts
-  mem & runs -- "同一事务" --> outbox
+  mem & runs -- "same transaction" --> outbox
   outbox --> disp
-  disp --> dag & idx
-  dag -- "每步重新检查授权" --> policy
-  dag --> model
+  disp --> dag & ext & idx
+  dag & ext -- "checked again" --> policy
+  dag & ext --> model
   idx --> vec
-  idx -- "生成向量" --> model
+  idx -- "embeddings" --> model
   outbox -.-> gw -.-> relay -.-> device
-  device -. "收到通知后取内容" .-> auth
+  device -. "fetches content" .-> auth
 
   classDef plan stroke-dasharray:5 5
   class mobile,exch,gw,relay,device plan
 ```
 
-任务流程、授权判断、数据结构和部署形态的图，见[架构与并发](docs/architecture.md)。
+More diagrams (run sequence, access decision, data model, deployment) are in [Architecture](docs/architecture.md).
 
-| 目录 | 内容 |
+| Folder | Contents |
 |---|---|
-| `src/core` | 授权规则、数据级别、本体定义、配置 |
-| `src/modules` | 授权、实体、片段、记忆、任务 |
-| `src/runtime` | 模型、并行执行、Hatchet、Nostr |
-| `src/db` | 数据库连接、迁移、outbox |
-| `src/http` · `src/client` | HTTP 接口，以及给各应用使用的客户端 |
-| `migrations` | 数据库结构 |
+| `src/core` | Access policy, data levels, ontology, configuration |
+| `src/modules` | Access, entities, sources, memories, runs, usage limits, account data |
+| `src/runtime` | AI model, parallel execution, Hatchet, Nostr |
+| `src/db` | Connections, migrations, outbox, paging |
+| `src/http`, `src/client` | HTTP API and the client the apps use |
+| `migrations` | Database schema |
 
-## 文档
+## Documentation
 
-- [架构与并发](docs/architecture.md)：为什么这样设计，出错时会怎样
-- [隐私与授权](docs/privacy.md)：谁能看到什么，平台能看到什么
-- [接入指南](docs/integration.md)：LokaChat 和 LokaWord 怎么接
-- [Nostr 与协议](docs/nostr.md)：什么能放上去，事件格式草案
-- [路线图](docs/roadmap.md)：已完成、未完成、上线前必须完成
+- [Architecture and concurrency](docs/architecture.md)
+- [Privacy and access](docs/privacy.md)
+- [Integration guide](docs/integration.md)
+- [Nostr and protocol](docs/nostr.md)
+- [Roadmap](docs/roadmap.md)
 
-## 常用命令
+## Commands
 
-| 命令 | 作用 |
+| Command | Purpose |
 |---|---|
-| `npm run check` | 类型检查和全部测试 |
-| `npm run migrate` | 对 `DATABASE_URL` 执行迁移 |
-| `npm run start:api` | 单独启动 API |
-| `npm run start:worker` | 单独启动 worker，可启动多个 |
+| `npm run check` | Type check and all tests |
+| `npm run migrate` | Apply migrations to `DATABASE_URL` |
+| `npm run start:api` | Start the API only |
+| `npm run start:worker` | Start a worker; run as many as you need |

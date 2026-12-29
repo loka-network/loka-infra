@@ -6,16 +6,16 @@ let t: Awaited<ReturnType<typeof setup>>;
 beforeAll(async () => void (t = await setup()));
 afterAll(() => t.db.end());
 
-it('同时改不同字段：全部保留', async () => {
+it('concurrent edits to different fields are all kept', async () => {
   const s = await t.scene();
-  const patches = [{ name: '新名' }, { goal: 'g' }, { budget: '50 万' }, { dueDate: '2027-01-31' }, { status: 'active' }];
+  const patches = [{ name: 'New name' }, { goal: 'g' }, { budget: '50,000' }, { dueDate: '2027-01-31' }, { status: 'active' }];
   await Promise.all(patches.map((p) => s.chat.patchEntity(s.project.id, 1, p)));
   const e = await s.chat.getEntity(s.project.id);
   expect(e.data).toEqual(Object.assign({}, ...patches));
   expect(e.version).toBe(6);
 });
 
-it('20 人同时改同一字段：1 个成功，其余 19 个存为冲突，没有静默丢失', async () => {
+it('20 concurrent edits to one field: 1 wins, 19 are stored as conflicts, none is lost', async () => {
   const s = await t.scene();
   const r = await Promise.allSettled(Array.from({ length: 20 }, (_, i) => s.chat.patchEntity(s.project.id, 1, { name: `n${i}` })));
   expect(r.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
@@ -26,7 +26,7 @@ it('20 人同时改同一字段：1 个成功，其余 19 个存为冲突，没�
   expect((await errorOf(s.chat.resolveConflict(items[0].id, 'apply'))).code).toBe('already_resolved');
 });
 
-it('多个 worker 同时领取，每个任务只被领取一次', async () => {
+it('many workers claiming at once get each job exactly once', async () => {
   await t.db.query("update outbox set status = 'done'");
   for (let i = 0; i < 200; i++) await enqueue(t.db, 'memory.sync', { memoryId: String(i) });
   const got: string[] = [];
@@ -37,7 +37,7 @@ it('多个 worker 同时领取，每个任务只被领取一次', async () => {
   expect(new Set(got).size).toBe(200);
 });
 
-it('租约过期被接手后，旧 worker 的提交和重试都作废', async () => {
+it('once a lease is taken over, the old worker can neither complete nor retry the job', async () => {
   await t.db.query("update outbox set status = 'done'");
   await enqueue(t.db, 'memory.sync', { memoryId: 'x' });
   const [old] = await claim(t.db, 1, 1);
@@ -49,7 +49,7 @@ it('租约过期被接手后，旧 worker 的提交和重试都作废', async ()
   expect(await complete(t.db, now!)).toBe(true);
 });
 
-it('慢任务会续租，不会被重复执行', async () => {
+it('slow jobs renew their lease and do not run twice', async () => {
   await t.db.query("update outbox set status = 'done'");
   let n = 0;
   const make = () => new Dispatcher(t.db, { leaseMs: 300, pollMs: 20, handle: async () => { n++; await new Promise((r) => setTimeout(r, 1000)); } });

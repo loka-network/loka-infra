@@ -2,18 +2,18 @@ import { AppError } from '../core/errors.ts';
 import { isPermanent, PARALLEL_STEPS, type Runs } from '../modules/runs.ts';
 
 export interface TaskRunner {
-  /** 会被至少调用一次；重复调用必须安全。 */
+  /** Called at least once per run, so repeating it must be safe. */
   launch(runId: string): Promise<void>;
   stop(): Promise<void>;
 }
 
-/** 在 worker 进程内并行执行。失败由 outbox 重试，已完成的步骤不会重跑。 */
+/** Runs steps in parallel inside the worker. The outbox retries failures; finished steps are not repeated. */
 export class InlineRunner implements TaskRunner {
   constructor(private runs: Runs) {}
 
   async launch(runId: string) {
     try {
-      // allSettled：等所有步骤停下来再决定是否重试，避免两轮同时执行
+      // allSettled: let every step stop before retrying, so two attempts never overlap
       const results = await Promise.allSettled(PARALLEL_STEPS.map((s) => this.runs.executeStep(runId, s)));
       const failed = results.filter((r) => r.status === 'rejected').map((r) => r.reason);
       if (failed.length) throw failed.find(isPermanent) ?? failed[0];

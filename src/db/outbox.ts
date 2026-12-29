@@ -3,6 +3,7 @@ import type { Db, Queryable } from './db.ts';
 export type Topics = {
   'run.requested': { runId: string };
   'memory.sync': { memoryId: string };
+  'memory.extract': { sourceId: string };
 };
 export type Topic = keyof Topics;
 
@@ -15,12 +16,12 @@ export interface Job {
   fence: number;
 }
 
-/** 必须传入业务写入所在的事务连接，这样两者要么都成功，要么都不发生。 */
+/** Pass the connection of the business transaction, so both writes happen or neither does. */
 export async function enqueue<T extends Topic>(c: Queryable, topic: T, payload: Topics[T]) {
   await c.query('insert into outbox (topic, payload) values ($1, $2)', [topic, payload]);
 }
 
-/** SKIP LOCKED 让多个 worker 同时领取而不重复；租约过期的任务会被重新领取。 */
+/** SKIP LOCKED lets many workers claim without overlap. Jobs with an expired lease are claimed again. */
 export async function claim(db: Queryable, limit: number, leaseMs: number): Promise<Job[]> {
   const { rows } = await db.query(
     `update outbox set status = 'leased', attempts = attempts + 1, fence = fence + 1,
@@ -38,7 +39,7 @@ export async function claim(db: Queryable, limit: number, leaseMs: number): Prom
 
 const owned = `where id = $1 and fence = $2 and status = 'leased'`;
 
-/** 返回 false 表示租约已被别人接手，本次结果作废。 */
+/** False means another worker took over the lease and this result is void. */
 export const complete = async (db: Queryable, j: Job) =>
   (await db.query(`update outbox set status = 'done', lease_until = null, last_error = null ${owned}`, [j.id, j.fence])).rowCount === 1;
 
@@ -57,7 +58,7 @@ export const bury = async (db: Queryable, j: Job, error: string) =>
 
 export interface DispatcherOptions {
   handle: (job: Job) => Promise<void>;
-  /** 重试耗尽后调用，用来把业务状态标记为失败。 */
+  /** Called when retries run out, to mark the business record as failed. */
   onDead?: (job: Job) => Promise<void>;
   concurrency?: number;
   leaseMs?: number;
@@ -90,12 +91,12 @@ export class Dispatcher {
       let got = 0;
       const free = concurrency - this.running.size;
       try {
-        // 只领取现在就能执行的数量：这就是背压
+        // Claim only what can start now; this is the backpressure
         const jobs = free > 0 ? await claim(this.db, free, leaseMs) : [];
         got = jobs.length;
         for (const j of jobs) {
           const p = this.process(j, leaseMs)
-            .catch((e) => console.error('任务收尾失败，将在租约过期后重试', j.topic, j.id, e.message))
+            .catch((e) => console.error('Could not finish the job; it will be retried after the lease expires', j.topic, j.id, e.message))
             .finally(() => {
               this.running.delete(p);
               this.wake();
@@ -103,7 +104,7 @@ export class Dispatcher {
           this.running.add(p);
         }
       } catch (e) {
-        console.error('领取任务失败', (e as Error).message);
+        console.error('Could not claim jobs', (e as Error).message);
       }
       if (this.stopped) break;
       if (got === 0 || this.running.size >= concurrency)
@@ -115,13 +116,13 @@ export class Dispatcher {
   }
 
   private async process(j: Job, leaseMs: number) {
-    if (j.attempts > j.max_attempts) return this.giveUp(j, '多次执行中断');
+    if (j.attempts > j.max_attempts) return this.giveUp(j, 'Interrupted too many times');
     const beat = setInterval(() => void renew(this.db, j, leaseMs).catch(() => {}), leaseMs / 3);
     try {
       await this.o.handle(j);
-      if (!(await complete(this.db, j))) console.warn('租约已被接手，忽略旧结果', j.topic, j.id);
+      if (!(await complete(this.db, j))) console.warn('Lease was taken over; ignoring the stale result', j.topic, j.id);
     } catch (e) {
-      // 只记错误类型和消息；处理函数不得把用户正文放进异常
+      // Only the message is stored; handlers must never put user content into errors
       const msg = (e as Error).message.slice(0, 500);
       if (j.attempts >= j.max_attempts) await this.giveUp(j, msg);
       else await retryLater(this.db, j, msg, (this.o.backoffMs ?? 1000) * 2 ** (j.attempts - 1));
@@ -131,7 +132,7 @@ export class Dispatcher {
   }
 
   private async giveUp(j: Job, msg: string) {
-    // 先更新业务状态；若中途崩溃，租约过期后会再次执行（onDead 必须幂等）
+    // Update the business record first. After a crash here this runs again, so onDead must be idempotent
     await this.o.onDead?.(j);
     await bury(this.db, j, msg);
   }

@@ -8,7 +8,7 @@ import { loadConfig } from '../src/core/config.ts';
 import { createMem0Index, type MemoryIndex } from '../src/modules/memory-index.ts';
 import { SECRET } from './helpers.ts';
 
-// 真实的 Mem0 + 真实的 pgvector（PGlite）；只有向量模型是本机假服务。
+// Real Mem0 with real pgvector (PGlite). Only the embedding model is a local fake.
 const DIMS = 64;
 const embed = (s: string) => {
   const v = new Array(DIMS).fill(0.001);
@@ -41,22 +41,22 @@ afterAll(async () => { await index?.close(); await socket?.stop(); await pg?.clo
 
 const mem = (id: string, content: string, o = {}) => ({ id, workspaceId: 'w1', projectId: 'p1', ownerId: 'u', content, ...o });
 
-it('Mem0：原样索引、按工作区和项目隔离、更新不重复、删除彻底', async () => {
-  await index.upsert(mem('m1', '客户预算五十万'));
-  await index.upsert(mem('m2', '喜欢蓝色封面'));
-  await index.upsert(mem('m3', '客户预算五十万', { workspaceId: 'w2' }));
-  await index.upsert(mem('m4', '客户预算五十万', { projectId: 'p2' }));
-  const q = { workspaceId: 'w1', projectId: 'p1', query: '客户预算', limit: 10 };
+it('Mem0: indexes as is, isolates workspaces and projects, updates without duplicates, deletes completely', async () => {
+  await index.upsert(mem('m1', 'Client budget is 50,000'));
+  await index.upsert(mem('m2', 'Prefers a blue cover'));
+  await index.upsert(mem('m3', 'Client budget is 50,000', { workspaceId: 'w2' }));
+  await index.upsert(mem('m4', 'Client budget is 50,000', { projectId: 'p2' }));
+  const q = { workspaceId: 'w1', projectId: 'p1', query: 'client budget', limit: 10 };
   const ids = await index.search(q);
   expect(ids[0]).toBe('m1');
   expect(new Set(ids)).toEqual(new Set(['m1', 'm2']));
 
-  await index.upsert(mem('m1', '客户预算六十万'));
+  await index.upsert(mem('m1', 'Client budget is 60,000'));
   expect((await index.search(q)).filter((i) => i === 'm1')).toHaveLength(1);
 
   await index.remove('m1');
   expect(await index.search(q)).toEqual(['m2']);
   const tables = (await pg.query<{ t: string }>("select table_name as t from information_schema.tables where table_schema = 'public'")).rows;
-  for (const { t } of tables) expect(JSON.stringify((await pg.query(`select * from "${t}"`)).rows)).not.toContain('六十万');
-  expect([...paths]).toEqual(['/v1/embeddings']); // infer:false 时没有把内容发给大模型
+  for (const { t } of tables) expect(JSON.stringify((await pg.query(`select * from "${t}"`)).rows)).not.toContain('60,000');
+  expect([...paths]).toEqual(['/v1/embeddings']); // with infer:false no content was sent to an LLM
 });

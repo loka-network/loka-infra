@@ -1,4 +1,4 @@
--- Loka 基建层初始结构。L3（私钥、证件、账户、信用）不允许进入本库，由 level 约束保证。
+-- Initial schema. L3 data (private keys, ID documents, accounts, credit) is rejected by the level checks.
 
 create table workspaces (
   id uuid primary key default gen_random_uuid(),
@@ -14,7 +14,7 @@ create table workspace_members (
   primary key (workspace_id, user_id)
 );
 
--- 本体：实体
+-- Ontology: entities
 create table entities (
   id uuid primary key default gen_random_uuid(),
   workspace_id uuid not null references workspaces(id) on delete cascade,
@@ -34,7 +34,7 @@ create table entities (
 );
 create index entities_project_idx on entities (workspace_id, project_id, type);
 
--- 每次修改只追加，用于字段级合并和追溯
+-- Append-only change history, used for field-level merging and tracing
 create table entity_changes (
   id bigint generated always as identity primary key,
   entity_id uuid not null references entities(id) on delete cascade,
@@ -60,7 +60,7 @@ create table entity_conflicts (
   foreign key (workspace_id, entity_id) references entities (workspace_id, id) on delete cascade
 );
 
--- 联合外键保证关系两端都在同一工作区
+-- Composite foreign keys keep both ends of a relation in the same workspace
 create table relations (
   workspace_id uuid not null,
   from_id uuid not null,
@@ -73,7 +73,7 @@ create table relations (
   foreign key (workspace_id, to_id) references entities (workspace_id, id) on delete cascade
 );
 
--- 用户从某个应用里主动选中的原文片段
+-- Original text the user explicitly selected in an app
 create table sources (
   id uuid primary key default gen_random_uuid(),
   workspace_id uuid not null,
@@ -89,7 +89,7 @@ create table sources (
   foreign key (workspace_id, project_id) references entities (workspace_id, id) on delete cascade
 );
 
--- 记忆只追加；修正时新建一条并用 supersedes 指向旧的。用户删除则物理删除。
+-- Corrections add a new row whose supersedes points at the old one. User deletion is physical.
 create table memories (
   id uuid primary key default gen_random_uuid(),
   workspace_id uuid not null,
@@ -106,7 +106,7 @@ create table memories (
 );
 create index memories_project_idx on memories (workspace_id, project_id);
 
--- 常设授权：开一次，之后在范围内不再询问
+-- Standing grants: approved once, then valid within their scope
 create table grants (
   id uuid primary key default gen_random_uuid(),
   workspace_id uuid not null,
@@ -124,7 +124,7 @@ create table grants (
 );
 create index grants_user_idx on grants (workspace_id, user_id) where revoked_at is null;
 
--- 只记录谁因什么读写了什么，绝不写正文
+-- Records who accessed what and why. Never contains content
 create table access_log (
   id bigint generated always as identity primary key,
   workspace_id uuid not null,
@@ -165,7 +165,7 @@ create table runs (
   foreign key (workspace_id, document_id) references entities (workspace_id, id) on delete cascade
 );
 
--- 主键保证重试或重复执行时每一步只保留一份结果
+-- The primary key keeps one result per step, however often it is retried
 create table run_steps (
   run_id uuid not null references runs(id) on delete cascade,
   step text not null,
@@ -186,7 +186,7 @@ create table suggestions (
   foreign key (workspace_id, document_id) references entities (workspace_id, id) on delete cascade
 );
 
--- 与业务写入同一事务；由 worker 通过租约 + fence 领取
+-- Written in the business transaction; workers claim rows with a lease and a fence number
 create table outbox (
   id bigint generated always as identity primary key,
   topic text not null,

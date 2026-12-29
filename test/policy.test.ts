@@ -10,37 +10,37 @@ const full: Grant = {
   purposes: ['ai.draft'], actions: ['read'], maxLevel: 'L2', expiresAt: null, revokedAt: null,
 };
 
-describe('授权规则', () => {
-  it('授权完全覆盖时放行', () => {
+describe('access policy', () => {
+  it('allows access when a grant covers everything', () => {
     expect(decide(agent, 'read', 'ai.draft', res, [full])).toMatchObject({ allowed: true, grantId: 'g' });
   });
 
   it.each<[string, Partial<Grant>]>([
-    ['别人的授权', { userId: 'x' }],
-    ['别的工作区', { workspaceId: 'x' }],
-    ['别的项目', { projectId: 'x' }],
-    ['别的来源应用', { fromApp: 'lokaword' }],
-    ['别的目标应用', { toApp: 'lokachat' }],
-    ['别的用途', { purposes: ['view'] }],
-    ['别的操作', { actions: ['write'] }],
-    ['级别不够', { maxLevel: 'L1' }],
-    ['已过期', { expiresAt: new Date(0) }],
-    ['已撤销', { revokedAt: new Date(0) }],
-  ])('授权有一项不符就拒绝：%s', (_, change) => {
+    ["another user's grant", { userId: 'x' }],
+    ['another workspace', { workspaceId: 'x' }],
+    ['another project', { projectId: 'x' }],
+    ['another source app', { fromApp: 'lokaword' }],
+    ['another target app', { toApp: 'lokachat' }],
+    ['another purpose', { purposes: ['view'] }],
+    ['another action', { actions: ['write'] }],
+    ['level too low', { maxLevel: 'L1' }],
+    ['expired', { expiresAt: new Date(0) }],
+    ['revoked', { revokedAt: new Date(0) }],
+  ])('denies access if any part of the grant does not match: %s', (_, change) => {
     expect(decide(agent, 'read', 'ai.draft', res, [{ ...full, ...change }]).allowed).toBe(false);
   });
 
-  it('AI 即使在同一应用内也需要授权', () => {
+  it('AI needs a grant even inside the same app', () => {
     expect(decide({ ...agent, app: 'lokachat' }, 'read', 'ai.draft', res, []).reason).toBe('no_grant');
   });
-  it('私密数据对同事不可见', () => {
+  it('private data is hidden from colleagues', () => {
     expect(decide({ userId: 'x', app: 'lokachat', kind: 'human' }, 'read', 'view', res, []).reason).toBe('private_to_owner');
   });
-  it('数据过期后本人也不能读', () => {
+  it('not even the owner can read expired data', () => {
     expect(decide({ userId: 'u', app: 'lokachat', kind: 'human' }, 'read', 'view', { ...res, expiresAt: new Date(0) }, []).reason).toBe('expired');
   });
 
-  it('交易所双向隔离，穷举所有组合，授权也不能绕过', () => {
+  it('the exchange is isolated both ways for every combination, whatever the grant says', () => {
     for (const from of APPS) for (const to of APPS) for (const level of LEVELS) for (const kind of ['human', 'agent'] as const) {
       if ((from === 'exchange') === (to === 'exchange')) continue;
       const g: Grant = { ...full, fromApp: from, toApp: to, purposes: ['view', 'ai.draft'], actions: ['read', 'write'] };
@@ -50,9 +50,9 @@ describe('授权规则', () => {
   });
 });
 
-describe('配置', () => {
+describe('configuration', () => {
   const base = { DATABASE_URL: 'postgres://x', AUTH_JWT_SECRET: 'x'.repeat(32) };
-  it('生产环境拒绝 stub 模型', () => expect(() => loadConfig({ ...base, NODE_ENV: 'production' })).toThrow('stub'));
-  it('Mem0 缺少模型配置时拒绝启动', () => expect(() => loadConfig({ ...base, MEMORY_INDEX: 'mem0' })).toThrow('EMBEDDING_MODEL'));
-  it('密钥过短时拒绝启动', () => expect(() => loadConfig({ ...base, AUTH_JWT_SECRET: 'short' })).toThrow('32'));
+  it('production refuses the stub model', () => expect(() => loadConfig({ ...base, NODE_ENV: 'production' })).toThrow('stub'));
+  it('refuses Mem0 without model settings', () => expect(() => loadConfig({ ...base, MEMORY_INDEX: 'mem0' })).toThrow('EMBEDDING_MODEL'));
+  it('refuses a short secret', () => expect(() => loadConfig({ ...base, AUTH_JWT_SECRET: 'short' })).toThrow('32'));
 });

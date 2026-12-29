@@ -1,5 +1,6 @@
 import type { EntityType } from '../core/ontology.ts';
 import type { Action, App, Grant, Level, Purpose } from '../core/types.ts';
+import type { Candidate } from '../modules/candidates.ts';
 import type { Entity } from '../modules/entities.ts';
 import type { Memory } from '../modules/memories.ts';
 import type { Run, Step, Suggestion } from '../modules/runs.ts';
@@ -10,20 +11,28 @@ export class LokaApiError extends Error {
     super(message);
   }
 }
-/** 经过 JSON 传输后，日期会变成字符串。 */
+/** Dates become strings in JSON. */
 type Json<T> = { [K in keyof T]: T[K] extends Date | null ? string | null : T[K] };
 type Items<T> = { items: Json<T>[] };
+type Paged<T> = Items<T> & { nextCursor: string | null };
+type Paging = { limit?: number; cursor?: string };
+const query = (q: Record<string, unknown>) =>
+  new URLSearchParams(Object.entries(q).flatMap(([k, v]) => (v === undefined ? [] : [[k, String(v)]])));
 
-/** LokaChat、LokaWord 和 App 共用的薄客户端，只依赖 fetch。 */
+/** Thin client shared by LokaChat, LokaWord and the mobile app. Needs only fetch. */
 export class LokaClient {
   constructor(
     private baseUrl: string,
-    /** 每次请求都会调用，方便在凭证过期前更换。 */
+    /** Called for every request, so tokens can be renewed before they expire. */
     private token: () => string | Promise<string>,
     private fetcher: typeof fetch = (...a) => fetch(...a),
   ) {}
 
   createWorkspace = (name: string) => this.call<{ id: string; name: string }>('POST', '/v1/workspaces', { name });
+
+  /** Both cover only the app this token belongs to. */
+  exportMyData = () => this.call<Record<string, unknown>>('GET', '/v1/me/export');
+  eraseMyData = () => this.call<{ deleted: Record<string, number> }>('POST', '/v1/me/erase', { confirm: 'ERASE' });
 
   workspace(ws: string) {
     const at = <T>(method: string, path: string, body?: unknown) => this.call<T>(method, `/v1/workspaces/${ws}${path}`, body);
@@ -31,7 +40,7 @@ export class LokaClient {
       addMember: (userId: string) => at<void>('POST', '/members', { userId }),
       createEntity: (e: { type: EntityType; projectId?: string; level?: Level; data: object; sourceIds?: string[] }) => at<Json<Entity>>('POST', '/entities', e),
       getEntity: (id: string) => at<Json<Entity>>('GET', `/entities/${id}`),
-      listEntities: (q: { type?: EntityType; projectId?: string } = {}) => at<Items<Entity>>('GET', `/entities?${new URLSearchParams(q)}`),
+      listEntities: (q: Paging & { type?: EntityType; projectId?: string } = {}) => at<Paged<Entity>>('GET', `/entities?${query(q)}`),
       patchEntity: (id: string, baseVersion: number, patch: object) => at<Json<Entity>>('PATCH', `/entities/${id}`, { baseVersion, patch }),
       listConflicts: (id: string) => at<{ items: any[] }>('GET', `/entities/${id}/conflicts`),
       resolveConflict: (id: string, choice: 'apply' | 'discard') => at<Json<Entity>>('POST', `/conflicts/${id}/resolve`, { choice }),
@@ -43,7 +52,10 @@ export class LokaClient {
       listGrants: () => at<Items<Grant>>('GET', '/grants'),
       revokeGrant: (id: string) => at<void>('DELETE', `/grants/${id}`),
       remember: (m: { projectId: string; content: string; level?: Level; sourceIds?: string[]; supersedes?: string }) => at<Json<Memory>>('POST', '/memories', m),
-      listMemories: (projectId: string) => at<Items<Memory>>('GET', `/memories?projectId=${projectId}`),
+      listMemories: (projectId: string, q: Paging = {}) => at<Paged<Memory>>('GET', `/memories?${query({ ...q, projectId })}`),
+      extractMemories: (sourceId: string) => at<{ status: 'queued' | 'succeeded' }>('POST', `/sources/${sourceId}/extract-memories`),
+      listCandidates: (projectId: string) => at<Items<Candidate>>('GET', `/memory-candidates?${query({ projectId })}`),
+      decideCandidate: (id: string, choice: 'accept' | 'reject', content?: string) => at<Json<Memory> | undefined>('POST', `/memory-candidates/${id}/decide`, { choice, content }),
       searchMemories: (projectId: string, query: string, limit?: number) => at<Items<Memory>>('POST', '/memories/search', { projectId, query, limit }),
       forget: (id: string) => at<void>('DELETE', `/memories/${id}`),
       startRun: (r: { documentId: string; sourceIds: string[]; instruction: string; idempotencyKey: string }) => at<Run>('POST', '/runs', r),

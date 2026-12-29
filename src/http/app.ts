@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { sign, verify } from 'hono/jwt';
@@ -10,13 +11,13 @@ import type { Services } from '../services.ts';
 
 const Claims = z.object({ sub: z.string().min(1).max(200), app: z.enum(APPS), exp: z.number() });
 
-/** 正式环境由你们的账号服务签发；这里供本地开发和测试使用。 */
+/** In production your account service issues tokens. This is for development and tests. */
 export const issueToken = (secret: string, userId: string, app: App, ttlSeconds = 3600) =>
   sign({ sub: userId, app, exp: Math.floor(Date.now() / 1000) + ttlSeconds }, secret, 'HS256');
 
 const id = z.uuid();
 const ids = z.array(id).max(100).default([]);
-const future = z.iso.datetime({ offset: true }).transform((s) => new Date(s)).refine((d) => d > new Date(), '必须是将来的时间').optional();
+const future = z.iso.datetime({ offset: true }).transform((s) => new Date(s)).refine((d) => d > new Date(), 'Must be in the future').optional();
 const Body = {
   workspace: z.strictObject({ name: z.string().trim().min(1).max(200) }),
   member: z.strictObject({ userId: z.string().min(1).max(200) }),
@@ -29,7 +30,7 @@ const Body = {
   }),
   patch: z.strictObject({
     baseVersion: z.number().int().positive(),
-    patch: z.record(z.string(), z.unknown()).refine((p) => Object.keys(p).length > 0, '至少修改一个字段'),
+    patch: z.record(z.string(), z.unknown()).refine((p) => Object.keys(p).length > 0, 'Change at least one field'),
   }),
   relation: z.strictObject({ fromId: id, type: z.enum(RELATION_TYPES), toId: id }),
   resolve: z.strictObject({ choice: z.enum(['apply', 'discard']) }),
@@ -57,6 +58,8 @@ const Body = {
     expiresAt: future,
   }),
   search: z.strictObject({ projectId: id, query: z.string().trim().min(1).max(1000), limit: z.number().int().min(1).max(50).default(10) }),
+  candidate: z.strictObject({ choice: z.enum(['accept', 'reject']), content: z.string().trim().min(1).max(5000).optional() }),
+  erase: z.strictObject({ confirm: z.literal('ERASE') }),
   run: z.strictObject({
     documentId: id,
     sourceIds: z.array(id).min(1).max(100),
@@ -66,29 +69,37 @@ const Body = {
   decide: z.strictObject({ choice: z.enum(['accept', 'reject']) }),
 };
 
-export function createApp(s: Services, jwtSecret: string) {
+const Paging = z.object({ limit: z.coerce.number().int().min(1).max(200).default(100), cursor: z.string().max(300).optional() });
+const sameSecret = (a: string, b: string) => timingSafeEqual(createHash('sha256').update(a).digest(), createHash('sha256').update(b).digest());
+
+export function createApp(s: Services, jwtSecret: string, opsToken?: string) {
   const app = new Hono<{ Variables: { actor: Actor } }>();
 
   app.onError((e, c) => {
     if (e instanceof AppError) return c.json({ error: { code: e.code, message: e.message, details: e.details } }, e.status);
     if (e instanceof z.ZodError)
-      // 只返回字段路径和原因，不回显用户提交的内容
-      return c.json({ error: { code: 'invalid_request', message: '请求内容不符合要求', details: e.issues.map((i) => ({ path: i.path, message: i.message })) } }, 400);
-    console.error('请求处理失败', c.req.method, c.req.path, (e as { code?: string }).code ?? '', e.name);
-    return c.json({ error: { code: 'internal', message: '服务内部错误' } }, 500);
+      // Return only field paths and reasons, never the submitted content
+      return c.json({ error: { code: 'invalid_request', message: 'The request is invalid', details: e.issues.map((i) => ({ path: i.path, message: i.message })) } }, 400);
+    console.error('Request failed', c.req.method, c.req.path, (e as { code?: string }).code ?? '', e.name);
+    return c.json({ error: { code: 'internal', message: 'Internal server error' } }, 500);
   });
-  app.notFound((c) => c.json({ error: { code: 'not_found', message: '接口不存在' } }, 404));
+  app.notFound((c) => c.json({ error: { code: 'not_found', message: 'No such endpoint' } }, 404));
 
   app.get('/healthz', async (c) => {
     await s.db.query('select 1');
     return c.json({ ok: true });
   });
 
+  app.get('/internal/stats', async (c) => {
+    if (!opsToken || !sameSecret(c.req.header('authorization') ?? '', `Bearer ${opsToken}`)) return c.notFound();
+    return c.json(await s.maintenance.stats());
+  });
+
   app.use('/v1/*', bodyLimit({ maxSize: 2 * 1024 * 1024 }), async (c, next) => {
     const token = c.req.header('authorization')?.match(/^Bearer (.+)$/i)?.[1];
     const claims = Claims.safeParse(token && (await verify(token, jwtSecret, 'HS256').catch(() => null)));
-    if (!claims.success) throw new AppError(401, 'unauthorized', '登录凭证无效或已过期');
-    // 外部凭证只能代表用户本人；agent 身份只在 worker 内部产生
+    if (!claims.success) throw new AppError(401, 'unauthorized', 'The access token is invalid or expired');
+    // External tokens only ever represent the user; agent identities exist only inside the worker
     c.set('actor', { userId: claims.data.sub, app: claims.data.app, kind: 'human' });
     await next();
   });
@@ -96,16 +107,22 @@ export function createApp(s: Services, jwtSecret: string) {
   const body = async <T extends z.ZodType>(c: { req: { json(): Promise<unknown> } }, schema: T): Promise<z.output<T>> =>
     schema.parse(
       await c.req.json().catch(() => {
-        throw new AppError(400, 'invalid_json', '请求体不是有效的 JSON');
+        throw new AppError(400, 'invalid_json', 'The request body is not valid JSON');
       }),
     );
   const param = (v: string | undefined) => id.parse(v);
   const patched = (r: PatchResult) => {
     if (r.ok) return r.entity;
-    throw new AppError(409, 'conflict', '同一字段已被修改，内容已保存为待处理冲突', { conflictId: r.conflictId, fields: r.fields, current: r.entity });
+    throw new AppError(409, 'conflict', 'Someone else changed the same field. Your change was saved as a conflict to resolve.', { conflictId: r.conflictId, fields: r.fields, current: r.entity });
   };
 
   app.post('/v1/workspaces', async (c) => c.json(await s.entities.createWorkspace(c.var.actor, (await body(c, Body.workspace)).name), 201));
+
+  app.get('/v1/me/export', async (c) => c.json(await s.account.export(c.var.actor)));
+  app.post('/v1/me/erase', async (c) => {
+    await body(c, Body.erase);
+    return c.json({ deleted: await s.account.erase(c.var.actor) });
+  });
 
   const w = new Hono<{ Variables: { actor: Actor } }>();
   const ws = (c: { req: { param(k: string): string | undefined } }) => param(c.req.param('ws'));
@@ -118,8 +135,8 @@ export function createApp(s: Services, jwtSecret: string) {
 
   w.post('/entities', async (c) => c.json(await s.entities.create(c.var.actor, ws(c), await body(c, Body.entity)), 201));
   w.get('/entities', async (c) => {
-    const q = z.object({ type: z.enum(ENTITY_TYPES).optional(), projectId: id.optional() }).parse(c.req.query());
-    return c.json({ items: await s.entities.list(c.var.actor, ws(c), q) });
+    const q = Paging.extend({ type: z.enum(ENTITY_TYPES).optional(), projectId: id.optional() }).parse(c.req.query());
+    return c.json(await s.entities.list(c.var.actor, ws(c), q));
   });
   w.get('/entities/:id', async (c) => c.json(await s.entities.get(c.var.actor, ws(c), param(c.req.param('id')))));
   w.patch('/entities/:id', async (c) => {
@@ -160,7 +177,7 @@ export function createApp(s: Services, jwtSecret: string) {
     const b = await body(c, Body.memory);
     return c.json(await s.memories.remember(c.var.actor, await project(c.var.actor, ws(c), b.projectId), b), 201);
   });
-  w.get('/memories', async (c) => c.json({ items: await s.memories.list(c.var.actor, await project(c.var.actor, ws(c), param(c.req.query('projectId')))) }));
+  w.get('/memories', async (c) => c.json(await s.memories.list(c.var.actor, await project(c.var.actor, ws(c), param(c.req.query('projectId'))), Paging.parse(c.req.query()))));
   w.post('/memories/search', async (c) => {
     const b = await body(c, Body.search);
     return c.json({ items: await s.memories.search(c.var.actor, await project(c.var.actor, ws(c), b.projectId), b.query, b.limit, 'view') });
@@ -170,6 +187,14 @@ export function createApp(s: Services, jwtSecret: string) {
     return c.body(null, 204);
   });
 
+  w.post('/sources/:id/extract-memories', async (c) => c.json(await s.candidates.request(c.var.actor, ws(c), param(c.req.param('id'))), 202));
+  w.get('/memory-candidates', async (c) =>
+    c.json({ items: await s.candidates.list(c.var.actor, await project(c.var.actor, ws(c), param(c.req.query('projectId')))) }));
+  w.post('/memory-candidates/:id/decide', async (c) => {
+    const m = await s.candidates.decide(c.var.actor, ws(c), param(c.req.param('id')), await body(c, Body.candidate));
+    return m ? c.json(m, 201) : c.body(null, 204);
+  });
+
   w.post('/runs', async (c) => c.json(await s.runs.start(c.var.actor, ws(c), await body(c, Body.run)), 202));
   w.get('/runs/:id', async (c) => c.json(await s.runs.get(c.var.actor, ws(c), param(c.req.param('id')))));
   w.post('/suggestions/:id/decide', async (c) => {
@@ -177,6 +202,6 @@ export function createApp(s: Services, jwtSecret: string) {
     return r ? c.json(patched(r)) : c.body(null, 204);
   });
 
-  app.route('/v1/workspaces/:ws', w); // Hono 在挂载时复制路由，所以必须放在最后
+  app.route('/v1/workspaces/:ws', w); // Hono copies routes when mounting, so this must come last
   return app;
 }

@@ -8,8 +8,8 @@ import { onShutdown } from './shutdown.ts';
 const config = loadConfig();
 const db = createDb(config.DATABASE_URL);
 const services = await servicesFromConfig(config, db);
-const app = createApp(services, config.AUTH_JWT_SECRET);
-const server = serve({ fetch: app.fetch, port: config.PORT }, (i) => console.log(`API 已启动：http://localhost:${i.port}`));
+const app = createApp(services, config.AUTH_JWT_SECRET, config.OPS_TOKEN);
+const server = serve({ fetch: app.fetch, port: config.PORT }, (i) => console.log(`API listening on http://localhost:${i.port}`));
 onShutdown(async () => {
   await new Promise((r) => server.close(r));
   await services.closeIndex();

@@ -3,6 +3,7 @@ import { AppError, notFound } from '../core/errors.ts';
 import { ENTITY_SCHEMAS, parsePatch, type EntityType } from '../core/ontology.ts';
 import type { Actor, App, Level } from '../core/types.ts';
 import { tx, type Db } from '../db/db.ts';
+import { decodeCursor, slicePage, type Page, type PageRequest } from '../db/page.ts';
 import { guard, type Access, type Guarded } from './access.ts';
 import type { Sources } from './sources.ts';
 
@@ -28,7 +29,7 @@ export class Entities {
   }
 
   async addMember(actor: Actor, workspaceId: string, userId: string) {
-    if ((await this.access.requireMember(actor, workspaceId)) !== 'owner') throw new AppError(403, 'forbidden', '只有工作区所有者可以添加成员');
+    if ((await this.access.requireMember(actor, workspaceId)) !== 'owner') throw new AppError(403, 'forbidden', 'Only the workspace owner can add members');
     await this.db.query("insert into workspace_members values ($1, $2, 'member') on conflict do nothing", [workspaceId, userId]);
   }
 
@@ -40,7 +41,7 @@ export class Entities {
     await this.access.requireMember(actor, workspaceId);
     const data = ENTITY_SCHEMAS[e.type].parse(e.data);
     if (e.type === 'project') {
-      if (e.projectId) throw new AppError(400, 'invalid_project', '项目不能属于另一个项目');
+      if (e.projectId) throw new AppError(400, 'invalid_project', 'A project cannot belong to another project');
     } else if (e.projectId) {
       await this.access.authorize(actor, 'read', 'view', [await this.loadProject(workspaceId, e.projectId)]);
     }
@@ -57,16 +58,16 @@ export class Entities {
     });
   }
 
-  /** 内部使用：调用方必须随后做权限检查。 */
+  /** Internal: the caller must authorize the result. */
   async load(workspaceId: string, id: string): Promise<Entity> {
     const { rows } = await this.db.query('select * from entities where workspace_id = $1 and id = $2', [workspaceId, id]);
-    if (!rows[0]) throw notFound('实体');
+    if (!rows[0]) throw notFound('Entity');
     return map(rows[0]);
   }
 
   async loadProject(workspaceId: string, id: string): Promise<Entity> {
     const e = await this.load(workspaceId, id);
-    if (e.type !== 'project') throw notFound('项目');
+    if (e.type !== 'project') throw notFound('Project');
     return e;
   }
 
@@ -77,14 +78,17 @@ export class Entities {
     return e;
   }
 
-  async list(actor: Actor, workspaceId: string, f: { type?: EntityType; projectId?: string }): Promise<Entity[]> {
+  async list(actor: Actor, workspaceId: string, f: PageRequest & { type?: EntityType; projectId?: string }): Promise<Page<Entity>> {
     await this.access.requireMember(actor, workspaceId);
     const { rows } = await this.db.query(
-      `select * from entities where workspace_id = $1 and ($2::text is null or type = $2) and ($3::uuid is null or project_id = $3)
-        order by updated_at desc limit 200`,
-      [workspaceId, f.type ?? null, f.projectId ?? null],
+      `select *, created_at::text as cursor_at from entities
+        where workspace_id = $1 and ($2::text is null or type = $2) and ($3::uuid is null or project_id = $3)
+          and ($4::timestamptz is null or (created_at, id) < ($4::timestamptz, $5::uuid))
+        order by created_at desc, id desc limit $6`,
+      [workspaceId, f.type ?? null, f.projectId ?? null, ...decodeCursor(f.cursor), f.limit + 1],
     );
-    return this.access.filter(actor, 'view', rows.map(map), (e) => e);
+    const page = slicePage(rows, f.limit);
+    return { items: await this.access.filter(actor, 'view', page.rows.map(map), (e) => e), nextCursor: page.nextCursor };
   }
 
   async patch(actor: Actor, workspaceId: string, id: string, baseVersion: number, patch: Record<string, unknown>): Promise<PatchResult> {
@@ -96,14 +100,14 @@ export class Entities {
   }
 
   /**
-   * 不同字段自动合并；同一字段在 baseVersion 之后被改过，则保存为冲突等人处理。
-   * 调用方已完成授权，并在事务内调用。
+   * Different fields merge automatically. A field changed since baseVersion is stored as a conflict.
+   * The caller has authorized the write and runs this in a transaction.
    */
   async applyPatch(c: PoolClient, actor: Actor, target: Entity, baseVersion: number, patch: Record<string, unknown>): Promise<PatchResult> {
     const { rows } = await c.query('select * from entities where id = $1 for update', [target.id]);
-    if (!rows[0]) throw notFound('实体');
+    if (!rows[0]) throw notFound('Entity');
     const current = map(rows[0]);
-    if (baseVersion > current.version) throw new AppError(400, 'invalid_version', 'baseVersion 大于当前版本');
+    if (baseVersion > current.version) throw new AppError(400, 'invalid_version', 'baseVersion is newer than the current version');
 
     const since = await c.query('select distinct jsonb_object_keys(patch) as k from entity_changes where entity_id = $1 and version > $2', [target.id, baseVersion]);
     const touched = new Set(since.rows.map((r) => r.k));
@@ -135,11 +139,11 @@ export class Entities {
     return rows;
   }
 
-  /** apply：以当前最新版本为基础，用冲突里的内容覆盖；discard：放弃。 */
+  /** apply: write the conflicting values on top of the latest version. discard: drop them. */
   async resolveConflict(actor: Actor, workspaceId: string, conflictId: string, choice: 'apply' | 'discard'): Promise<Entity> {
     await this.access.requireMember(actor, workspaceId);
     const { rows } = await this.db.query('select entity_id from entity_conflicts where id = $1 and workspace_id = $2', [conflictId, workspaceId]);
-    if (!rows[0]) throw notFound('冲突');
+    if (!rows[0]) throw notFound('Conflict');
     const e = await this.load(workspaceId, rows[0].entity_id);
     await this.access.authorize(actor, 'write', 'view', [e]);
     return tx(this.db, async (c) => {
@@ -148,7 +152,7 @@ export class Entities {
         conflictId,
         choice === 'apply' ? 'applied' : 'discarded',
       ]);
-      if (!x[0]) throw new AppError(409, 'already_resolved', '该冲突已处理');
+      if (!x[0]) throw new AppError(409, 'already_resolved', 'This conflict has already been resolved');
       if (choice === 'discard') return map((await c.query('select * from entities where id = $1', [e.id])).rows[0]);
       const r = await this.applyPatch(c, actor, e, locked[0].version, x[0].patch);
       return r.entity;
@@ -166,7 +170,7 @@ export class Entities {
     );
   }
 
-  /** 只返回两端都可读的关系，避免通过关系泄露实体的存在。 */
+  /** Returns only relations whose both ends are readable, so hidden entities stay hidden. */
   async relationsOf(actor: Actor, workspaceId: string, id: string) {
     await this.get(actor, workspaceId, id);
     const { rows } = await this.db.query(

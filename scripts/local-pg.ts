@@ -11,7 +11,7 @@ export const freePort = () =>
     });
   });
 
-/** 不装 Docker 也能用的真实 Postgres，仅供开发和测试。 */
+/** A real Postgres without Docker, for development and tests only. */
 export async function startLocalPg(dir: string, persistent: boolean) {
   const { default: EmbeddedPostgres } = await import('embedded-postgres');
   const port = await freePort();

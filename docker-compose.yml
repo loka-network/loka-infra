@@ -1,6 +1,6 @@
-# 本地依赖。只监听本机，密码仅供开发使用。
-#   docker compose up -d                     只启动数据库
-#   docker compose --profile hatchet up -d   同时启动 Hatchet
+# Local dependencies. Listens on this machine only; the passwords are for development.
+#   docker compose up -d                     database only
+#   docker compose --profile hatchet up -d   database and Hatchet
 services:
   postgres:
     image: pgvector/pgvector:pg17
@@ -9,7 +9,7 @@ services:
     volumes: ["loka_pg:/var/lib/postgresql/data"]
     healthcheck: { test: ["CMD-SHELL", "pg_isready -U loka -d loka"], interval: 5s, timeout: 3s, retries: 20 }
 
-  # 以下配置取自 Hatchet Lite 官方文档，不可直接用于生产
+  # Taken from the Hatchet Lite documentation. Do not use these settings in production
   hatchet-postgres:
     profiles: [hatchet]
     image: postgres:15.6

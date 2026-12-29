@@ -10,8 +10,8 @@ export interface IndexedMemory {
 }
 
 /**
- * 索引只负责"找到候选 id"，可以随时重建。
- * memories 表才是唯一事实来源，权限也只以它为准。
+ * The index only proposes ids and can be rebuilt at any time.
+ * The memories table is the source of truth, including for access decisions.
  */
 export interface MemoryIndex {
   upsert(m: IndexedMemory): Promise<void>;
@@ -20,12 +20,18 @@ export interface MemoryIndex {
   close(): Promise<void>;
 }
 
-const bigrams = (s: string) => {
-  const t = s.toLowerCase().replace(/[\s\p{P}]+/gu, '');
-  return new Set(t.length < 2 ? [t] : Array.from({ length: t.length - 1 }, (_, i) => t.slice(i, i + 2)));
-};
+const STOP = new Set('the and for with that this from are was has have not but you your our its their will'.split(' '));
+/** Words for most languages, character pairs for Chinese and Japanese, which do not put spaces between words. */
+export function terms(s: string): Set<string> {
+  const out = new Set<string>();
+  for (const w of s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []) {
+    if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(w)) for (let i = 0; i < Math.max(1, w.length - 1); i++) out.add(w.slice(i, i + 2));
+    else if (w.length > 1 && !STOP.has(w)) out.add(w);
+  }
+  return out;
+}
 
-/** 不需要模型的关键词匹配，供本地开发使用；只看最近 1000 条。 */
+/** Keyword matching without a model, for development. Looks at the latest 1000 memories only. */
 export class PostgresIndex implements MemoryIndex {
   constructor(private db: Db) {}
   async upsert() {}
@@ -36,9 +42,9 @@ export class PostgresIndex implements MemoryIndex {
       'select id, content from memories where workspace_id = $1 and project_id = $2 order by created_at desc limit 1000',
       [q.workspaceId, q.projectId],
     );
-    const want = bigrams(q.query);
+    const want = terms(q.query);
     return rows
-      .map((r) => ({ id: r.id as string, score: [...bigrams(r.content)].filter((b) => want.has(b)).length }))
+      .map((r) => ({ id: r.id as string, score: [...terms(r.content)].filter((t) => want.has(t)).length }))
       .filter((r) => r.score > 0)
       .sort((a, b) => b.score - a.score)
       .slice(0, q.limit)
@@ -46,13 +52,13 @@ export class PostgresIndex implements MemoryIndex {
   }
 }
 
-/** Mem0 开源版 + pgvector。agentId 存工作区，runId 存我们的记忆 id，便于精确删除。 */
+/** Mem0 open source with pgvector. agentId holds the workspace, runId our memory id for exact deletion. */
 export async function createMem0Index(c: Config): Promise<MemoryIndex> {
-  process.env.MEM0_TELEMETRY = 'false'; // 必须在加载 Mem0 之前关闭遥测
+  process.env.MEM0_TELEMETRY = 'false'; // telemetry must be off before Mem0 is loaded
   const { Memory } = await import('mem0ai/oss');
   const model = { apiKey: c.MODEL_API_KEY!, baseURL: c.MODEL_BASE_URL! };
   const mem = new Memory({
-    disableHistory: true, // 历史库会另存一份明文，这里不需要
+    disableHistory: true, // the history store would keep another plaintext copy
     llm: { provider: 'openai', config: { ...model, model: c.MODEL_NAME! } },
     embedder: { provider: 'openai', config: { ...model, model: c.EMBEDDING_MODEL!, embeddingDims: c.EMBEDDING_DIMS! } },
     vectorStore: {
@@ -64,14 +70,14 @@ export async function createMem0Index(c: Config): Promise<MemoryIndex> {
   return {
     remove,
     async close() {
-      // 3.3.1 没有公开的 close()，之后的版本才有；没有时直接关闭它持有的两个连接
+      // 3.3.1 has no public close(); later versions do. Without it, end its two connections directly
       const m = mem as any;
       if (m.close) return m.close();
       await Promise.all([m.vectorStore, m._entityStore].map((s) => s?.client?.end()));
     },
     async upsert(m) {
       await remove(m.id);
-      // infer:false 表示原样索引，不让 Mem0 改写或合并用户的记忆
+      // infer:false indexes text as is, so Mem0 never rewrites or merges a user's memories
       await mem.add(m.content, { userId: m.ownerId, agentId: m.workspaceId, runId: m.id, metadata: { loka_project: m.projectId }, infer: false });
     },
     async search(q) {

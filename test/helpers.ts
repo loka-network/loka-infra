@@ -13,7 +13,7 @@ import { createDispatcher, createServices } from '../src/services.ts';
 
 export const SECRET = 'test-secret-test-secret-test-secret';
 
-/** 每个测试文件用独立数据库，互不影响。 */
+/** Each test file gets its own database. */
 export async function setup(o: { model?: Model; index?: MemoryIndex; dispatcher?: Partial<DispatcherOptions> } = {}) {
   const name = `t_${randomUUID().replaceAll('-', '')}`;
   const admin = new pg.Client(inject('pgUrl'));
@@ -31,16 +31,16 @@ export async function setup(o: { model?: Model; index?: MemoryIndex; dispatcher?
   const client = (user: string, a: App) =>
     new LokaClient('http://t', () => issueToken(SECRET, user, a), (async (x: any, i: any) => app.request(x, i)) as typeof fetch);
 
-  /** 小明在 LokaChat 有一个项目和一段私密聊天。 */
+  /** Ming has a project and a private message in LokaChat. */
   const scene = async () => {
     const c = client('ming', 'lokachat');
     const { id: ws } = await c.createWorkspace('w');
     const chat = c.workspace(ws);
     const word = client('ming', 'lokaword').workspace(ws);
     const project = await chat.createEntity({ type: 'project', data: { name: 'A' } });
-    const source = await chat.addSource({ projectId: project.id, externalId: 'm1', content: '机密预算五十万' });
+    const source = await chat.addSource({ projectId: project.id, externalId: 'm1', content: 'Secret budget of 50,000' });
     const grant = () => chat.grant({ projectId: project.id, toApp: 'lokaword', purposes: ['view', 'ai.draft'], maxLevel: 'L2' });
-    const document = () => word.createEntity({ type: 'document', projectId: project.id, level: 'L2', data: { title: '方案' } });
+    const document = () => word.createEntity({ type: 'document', projectId: project.id, level: 'L2', data: { title: 'Proposal' } });
     return { ws, chat, word, project, source, grant, document };
   };
   return { url, db, services, app, client, scene, dispatcher };
@@ -53,7 +53,7 @@ export async function until<T>(fn: () => Promise<T | false | undefined | null>, 
     if (v) return v;
     await new Promise((r) => setTimeout(r, 25));
   }
-  throw new Error('等待超时');
+  throw new Error('Timed out waiting');
 }
 
 export const errorOf = async (p: Promise<unknown>): Promise<LokaApiError> => {
@@ -63,5 +63,5 @@ export const errorOf = async (p: Promise<unknown>): Promise<LokaApiError> => {
     if (e instanceof LokaApiError) return e;
     throw e;
   }
-  throw new Error('本应失败，却成功了');
+  throw new Error('Expected a failure, but it succeeded');
 };

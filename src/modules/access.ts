@@ -20,7 +20,7 @@ const toGrant = (r: any): Grant => ({
   revokedAt: r.revoked_at,
 });
 
-/** 数据库行里与权限有关的公共字段。 */
+/** The access-related columns shared by all protected tables. */
 export const guard = (kind: Kind, r: any): Guarded => ({
   kind,
   id: r.id,
@@ -33,27 +33,27 @@ export const guard = (kind: Kind, r: any): Guarded => ({
 });
 
 /**
- * 所有读写的唯一入口。审计用独立连接写入，业务事务回滚时拒绝记录仍会保留，
- * 因此这里的方法都要在开启事务之前调用。
+ * The single entry point for reads and writes. Audit rows use their own connection, so denials
+ * survive a rollback. Call these methods before opening a transaction.
  */
 export class Access {
   constructor(private db: Db) {}
 
-  /** 非成员一律得到"不存在"，不泄露工作区是否存在。 */
+  /** Non-members always get "not found", which does not reveal whether the workspace exists. */
   async requireMember(actor: Actor, workspaceId: string): Promise<'owner' | 'member'> {
     const { rows } = await this.db.query('select role from workspace_members where workspace_id = $1 and user_id = $2', [workspaceId, actor.userId]);
-    if (!rows[0]) throw notFound('工作区');
+    if (!rows[0]) throw notFound('Workspace');
     return rows[0].role;
   }
 
-  /** 全部通过才返回；有一项被拒绝就抛错。 */
+  /** Returns only if every item is allowed; otherwise throws. */
   async authorize(actor: Actor, action: Action, purpose: Purpose, items: Guarded[]) {
     const decisions = await this.evaluate(actor, action, purpose, items);
     const bad = decisions.find((d) => !d.allowed);
-    if (bad) throw new AppError(403, 'forbidden', '没有权限访问该数据', { reason: bad.reason });
+    if (bad) throw new AppError(403, 'forbidden', 'You do not have access to this data', { reason: bad.reason });
   }
 
-  /** 列表和搜索用：静默去掉无权查看的内容。 */
+  /** For lists and search: silently drops items the actor may not see. */
   async filter<T>(actor: Actor, purpose: Purpose, items: T[], toGuard: (t: T) => Guarded): Promise<T[]> {
     const decisions = await this.evaluate(actor, 'read', purpose, items.map(toGuard), true);
     return items.filter((_, i) => decisions[i]!.allowed);
@@ -62,7 +62,7 @@ export class Access {
   private async evaluate(actor: Actor, action: Action, purpose: Purpose, items: Guarded[], onlyLogAllowed = false): Promise<Decision[]> {
     const workspaceId = items[0]?.workspaceId;
     if (!workspaceId) return [];
-    if (items.some((i) => i.workspaceId !== workspaceId)) throw new Error('一次只能检查同一工作区的数据');
+    if (items.some((i) => i.workspaceId !== workspaceId)) throw new Error('All items must belong to the same workspace');
     await this.requireMember(actor, workspaceId);
     const { rows } = await this.db.query('select * from grants where workspace_id = $1 and user_id = $2 and revoked_at is null', [workspaceId, actor.userId]);
     const grants = rows.map(toGrant);
@@ -82,8 +82,8 @@ export class Access {
   }
 
   /**
-   * 授权必须由数据所在的应用发起：LokaWord 不能拿着用户的登录状态，
-   * 自己给自己开通读取 LokaChat 的权限。
+   * Grants must come from the app that holds the data: LokaWord cannot use the user's session
+   * to give itself access to LokaChat.
    */
   async createGrant(
     actor: Actor,
@@ -92,7 +92,7 @@ export class Access {
   ): Promise<Grant> {
     await this.authorize(actor, 'read', 'view', [project]);
     if ((g.toApp === 'exchange') !== (actor.app === 'exchange'))
-      throw new AppError(403, 'exchange_isolated', '交易所与其他应用之间不能互相授权');
+      throw new AppError(403, 'exchange_isolated', 'Grants between the exchange and other apps are not allowed');
     const { rows } = await this.db.query(
       `insert into grants (workspace_id, project_id, user_id, from_app, to_app, purposes, actions, max_level, expires_at)
        values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning *`,
@@ -107,12 +107,12 @@ export class Access {
     return rows.map(toGrant);
   }
 
-  /** 用户可以在任何应用里撤销自己的授权，下一次读取立即生效。 */
+  /** Users can revoke their grants from any app. It takes effect on the next read. */
   async revokeGrant(actor: Actor, workspaceId: string, grantId: string) {
     const { rowCount } = await this.db.query(
       'update grants set revoked_at = coalesce(revoked_at, now()) where id = $1 and workspace_id = $2 and user_id = $3',
       [grantId, workspaceId, actor.userId],
     );
-    if (!rowCount) throw notFound('授权');
+    if (!rowCount) throw notFound('Grant');
   }
 }

@@ -6,11 +6,11 @@ export type Queryable = Pick<pg.Pool | pg.PoolClient, 'query'>;
 
 export function createDb(url: string, max = 10): Db {
   const pool = new pg.Pool({ connectionString: url, max });
-  pool.on('error', (e) => console.error('数据库空闲连接出错', e.message));
+  pool.on('error', (e) => console.error('Idle database connection error', e.message));
   return pool;
 }
 
-/** 事务内不要再从连接池取连接，否则高并发时会互相等待。 */
+/** Never take another pool connection inside a transaction; under load they would wait for each other. */
 export async function tx<T>(db: Db, fn: (c: pg.PoolClient) => Promise<T>): Promise<T> {
   const c = await db.connect();
   try {

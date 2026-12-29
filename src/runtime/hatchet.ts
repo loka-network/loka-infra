@@ -6,13 +6,13 @@ import type { TaskRunner } from './runner.ts';
 type Input = { runId: string; userId: string };
 
 /**
- * 把同一套步骤注册成 Hatchet DAG。只传 id，不传正文，
- * 所以 Hatchet 的数据库和控制台里看不到用户内容。
+ * Registers the same steps as a Hatchet DAG. Only ids are passed, never content,
+ * so no user content appears in Hatchet's database or dashboard.
  */
 export async function createHatchetRunner(runs: Runs, hatchet = HatchetClient.init()): Promise<TaskRunner> {
   const wf = hatchet.workflow<Input>({
     name: 'loka-draft-document',
-    // 每个用户最多同时跑 2 个，避免一人占满资源
+    // At most 2 at a time per user, so nobody can use up all capacity
     concurrency: { expression: 'input.userId', maxRuns: 2, limitStrategy: ConcurrencyLimitStrategy.GROUP_ROUND_ROBIN },
   });
   const step = async (runId: string, s: Step) => {
@@ -38,7 +38,7 @@ export async function createHatchetRunner(runs: Runs, hatchet = HatchetClient.in
 
   const worker = await hatchet.worker('loka-worker', { workflows: [wf], slots: 20 });
   worker.start().catch((e) => {
-    console.error('Hatchet worker 已停止', (e as Error).message);
+    console.error('Hatchet worker stopped', (e as Error).message);
     process.exitCode = 1;
     process.kill(process.pid, 'SIGTERM');
   });

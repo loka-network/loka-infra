@@ -1,18 +1,18 @@
-# 接入指南
+# Integration guide
 
-## 登录凭证
+## Access tokens
 
-基建层不管理账号，只验证你们账号服务签发的 JWT（HS256，密钥为 `AUTH_JWT_SECRET`）：
+This layer does not manage accounts. It verifies a JWT issued by your account service (HS256, signed with `AUTH_JWT_SECRET`):
 
 ```json
-{ "sub": "用户的统一 id", "app": "lokachat", "exp": 1798761600 }
+{ "sub": "the user's shared id", "app": "lokachat", "exp": 1798761600 }
 ```
 
-- 两个应用里同一个人的 `sub` **必须相同**，这是打通的前提。
-- `app` 只能由各应用的后端写入，不能由浏览器决定，否则授权隔离会失效。
-- 签名密钥只能放在服务器上。
+- The same person **must have the same `sub`** in both apps. Nothing can be shared otherwise.
+- `app` must be set by each app's backend, never by the browser. Isolation between apps depends on it.
+- Keep the signing secret on servers only.
 
-## 使用客户端
+## Client
 
 ```ts
 import { LokaClient } from './src/client/index.ts';
@@ -21,68 +21,92 @@ const loka = new LokaClient('http://localhost:8787', () => getToken());
 const ws = loka.workspace(workspaceId);
 ```
 
-客户端目前随仓库提供，还没有发布成 npm 包。API 也没有开启跨域，现在应由各应用的后端调用。
+The client ships with this repository and is not published to npm yet. CORS is not enabled, so call the API from your backend.
 
-## LokaChat 要做的事
+## In LokaChat
 
 ```ts
-// 1. 用户建立项目
-const project = await ws.createEntity({ type: 'project', data: { name: 'A 项目' } });
+// 1. The user creates a project
+const project = await ws.createEntity({ type: 'project', data: { name: 'Project A' } });
 
-// 2. 用户点"用这段聊天生成文档"时，只提交选中的片段
+// 2. On "create a document from this chat", send only the selected messages
 const source = await ws.addSource({ projectId: project.id, externalId: messageId, content: text });
 
-// 3. 第一次使用时，弹窗征得同意后开通授权
+// 3. The first time only: ask the user, then create the grant
 await ws.grant({ projectId: project.id, toApp: 'lokaword', purposes: ['view', 'ai.draft'], maxLevel: 'L2' });
 ```
 
-## LokaWord 要做的事
+To let AI propose memories:
 
 ```ts
-const doc = await ws.createEntity({ type: 'document', projectId, level: 'L2', data: { title: '方案' } });
+await ws.grant({ projectId: project.id, toApp: 'lokachat', purposes: ['ai.memory'], maxLevel: 'L2' }); // once
+await ws.extractMemories(source.id);
+
+const { items } = await ws.listCandidates(project.id); // show them to the user
+await ws.decideCandidate(items[0].id, 'accept');
+```
+
+## In LokaWord
+
+```ts
+const doc = await ws.createEntity({ type: 'document', projectId, level: 'L2', data: { title: 'Proposal' } });
 
 const run = await ws.startRun({
   documentId: doc.id,
   sourceIds: [source.id],
-  instruction: '写一份项目方案',
-  idempotencyKey: crypto.randomUUID(), // 每次点击生成一个；网络重试时用同一个
+  instruction: 'Write a project proposal',
+  idempotencyKey: crypto.randomUUID(), // new for each click, the same for network retries
 });
 
-const state = await ws.getRun(run.id); // 每隔一两秒查询，直到 succeeded 或 failed
+const state = await ws.getRun(run.id); // poll every second or two until succeeded or failed
 await ws.decide(state.suggestion!.id, 'accept');
 ```
 
-## 接口
+## Endpoints
 
-所有路径以 `/v1/workspaces/:ws` 开头，另有 `POST /v1/workspaces` 用于新建工作区。
+These paths start with `/v1/workspaces/:ws`.
 
-| 方法 | 路径 | 作用 |
+| Method | Path | Purpose |
 |---|---|---|
-| POST | `/members` | 添加成员（仅所有者） |
-| POST / GET | `/entities` | 新建 / 列出实体 |
-| GET / PATCH | `/entities/:id` | 读取 / 修改，修改必须带 `baseVersion` |
-| GET | `/entities/:id/conflicts` | 待处理的冲突 |
-| POST | `/conflicts/:id/resolve` | `apply` 或 `discard` |
-| POST | `/relations` | 建立关系 |
-| GET | `/entities/:id/relations` | 查看关系 |
-| POST | `/sources` | 保存用户选中的片段 |
-| DELETE | `/sources/:id` | 删除片段 |
-| POST / GET | `/grants` | 开通 / 查看授权 |
-| DELETE | `/grants/:id` | 撤销授权 |
-| POST / GET | `/memories` | 新增 / 列出记忆 |
-| POST | `/memories/search` | 搜索记忆 |
-| DELETE | `/memories/:id` | 彻底删除 |
-| POST | `/runs` | 启动并行任务 |
-| GET | `/runs/:id` | 查询进度和建议 |
-| POST | `/suggestions/:id/decide` | `accept` 或 `reject` |
+| POST | `/members` | Add a member (owner only) |
+| POST, GET | `/entities` | Create, list |
+| GET, PATCH | `/entities/:id` | Read, change. Changes need `baseVersion` |
+| GET | `/entities/:id/conflicts` | Open conflicts |
+| POST | `/conflicts/:id/resolve` | `apply` or `discard` |
+| POST | `/relations` | Link two entities |
+| GET | `/entities/:id/relations` | List links |
+| POST | `/sources` | Save selected text |
+| DELETE | `/sources/:id` | Delete it |
+| POST | `/sources/:id/extract-memories` | Ask AI to propose memories |
+| GET | `/memory-candidates?projectId=` | Proposed memories |
+| POST | `/memory-candidates/:id/decide` | `accept` (optionally with edited `content`) or `reject` |
+| POST, GET | `/grants` | Create, list |
+| DELETE | `/grants/:id` | Revoke |
+| POST, GET | `/memories` | Create, list |
+| POST | `/memories/search` | Search |
+| DELETE | `/memories/:id` | Delete permanently |
+| POST | `/runs` | Start a run |
+| GET | `/runs/:id` | Progress and suggestion |
+| POST | `/suggestions/:id/decide` | `accept` or `reject` |
 
-## 需要处理的错误
+Outside a workspace:
 
-错误格式为 `{ "error": { "code", "message", "details" } }`。
-
-| 状态 | code | 应用应该怎么做 |
+| Method | Path | Purpose |
 |---|---|---|
-| 401 | `unauthorized` | 重新获取凭证 |
-| 403 | `forbidden`，原因 `no_grant` | 引导用户去数据所在的应用开通授权 |
-| 409 | `conflict` | 展示两个版本，让用户选择 |
-| 409 | `level_too_low` | 改用 L2 文档 |
+| POST | `/v1/workspaces` | Create a workspace |
+| GET | `/v1/me/export` | Export the user's data in this app |
+| POST | `/v1/me/erase` | Delete the user's private data in this app. Body: `{ "confirm": "ERASE" }` |
+
+`GET /entities` and `GET /memories` are paged with `limit` (up to 200) and `cursor`. A page may hold fewer items than requested because hidden items are removed, so continue until `nextCursor` is `null`.
+
+## Errors to handle
+
+Errors look like `{ "error": { "code", "message", "details" } }`.
+
+| Status | Code | What the app should do |
+|---|---|---|
+| 401 | `unauthorized` | Get a new token |
+| 403 | `forbidden` with reason `no_grant` | Send the user to the app that holds the data to grant access |
+| 409 | `conflict` | Show both versions and let the user choose |
+| 409 | `level_too_low` | Use an L2 document |
+| 429 | `daily_limit_reached` | Tell the user to try again tomorrow. Limits reset at 00:00 UTC |

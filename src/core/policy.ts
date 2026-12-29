@@ -5,8 +5,8 @@ export type Decision = { allowed: boolean; reason: string; grantId?: string };
 const deny = (reason: string): Decision => ({ allowed: false, reason });
 
 /**
- * 全系统唯一的授权规则，默认拒绝。纯函数，不访问数据库，方便穷举测试。
- * 调用方已确认该用户是工作区成员，并只传入该用户自己开出的授权。
+ * The only authorization rule in the system. Denies by default. Pure, so it can be tested exhaustively.
+ * The caller has checked workspace membership and passes only grants made by this user.
  */
 export function decide(
   actor: Actor,
@@ -18,16 +18,16 @@ export function decide(
 ): Decision {
   if (resource.expiresAt && resource.expiresAt <= now) return deny('expired');
 
-  // 交易所与其他应用双向隔离，任何授权都不能绕过
+  // The exchange is isolated from other apps in both directions; no grant can bypass this
   if ((actor.app === 'exchange') !== (resource.originApp === 'exchange')) return deny('exchange_isolated');
 
-  // 私密数据只属于本人；同工作区的其他成员也看不到
+  // Private data belongs to its owner; other workspace members cannot see it
   if (resource.level === 'L2' && resource.ownerId !== actor.userId) return deny('private_to_owner');
 
-  // 本人在数据所属的应用里直接操作，不需要授权
+  // People working in the app the data came from need no grant
   if (actor.kind === 'human' && actor.app === resource.originApp) return { allowed: true, reason: 'same_app' };
 
-  // 其余情况（跨应用，或由 AI 处理）都必须有一条完全覆盖的授权
+  // Everything else (another app, or any AI processing) needs one grant that covers it completely
   const grant = grants.find(
     (g) =>
       g.userId === actor.userId &&

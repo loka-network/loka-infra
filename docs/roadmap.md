@@ -1,48 +1,50 @@
-# 路线图
+# Roadmap
 
-## 第一期：LokaChat → 并行 Agent → LokaWord
+## Phase 1: LokaChat to parallel agents to LokaWord
 
-- [x] 统一数据格式、授权、审计
-- [x] 本体、关系、字段级合并与冲突
-- [x] 记忆的新增、修正、删除和检索
-- [x] 3 个步骤并行，崩溃恢复，幂等
-- [x] HTTP 接口、客户端、演示
-- [ ] 接入 LokaChat 和 LokaWord 的真实账号与界面
-- [ ] 用真实模型验证生成质量
-- [ ] 在 Hatchet 上实际运行（代码已写，只通过了类型检查）
-- [ ] 从聊天中自动提取记忆，由用户确认
+Done and covered by automated tests:
 
-## 上线前必须完成
+- [x] Shared data format, grants and access log
+- [x] Ontology, relations, field-level merging and conflicts
+- [x] Memories: create, correct, delete, search
+- [x] Memories proposed by AI and confirmed by the user
+- [x] Three parallel steps with crash recovery and idempotency
+- [x] Daily limits per user for runs and extractions
+- [x] Data export, erasure and automatic cleanup of expired data
+- [x] Operational statistics
+- [x] HTTP API, paging, client and demo
 
-- [ ] 确认两个应用使用同一套用户 id
-- [ ] 数据库加密、备份和恢复演练
-- [ ] 接口限流，每个用户的模型费用上限
-- [ ] 监控：outbox 积压、`dead` 任务、任务失败率
-- [ ] 清理已完成的 outbox 和过期数据
-- [ ] 账号数据的导出与删除
-- [ ] 与模型服务商确认数据保留政策
-- [ ] 隐私政策和授权弹窗文案经法务确认
-- [ ] 数据库行级安全（RLS），作为代码检查之外的第二道防线
+Remaining:
 
-## 第二期
+- [ ] Connect the real accounts and screens of LokaChat and LokaWord
+- [ ] Check output quality with a real AI model
+- [ ] Run on Hatchet (the code is written and type checked, but has never been executed)
+- [ ] Try the Docker Compose file (never executed)
 
-- App 接入，手机保管密钥
-- 端到端加密的私密空间
-- Yjs 多人实时编辑
-- Nostr 更新通知
-- 局域网节点与断网派单
+## Required before launch
 
-## 第三期
+- [ ] Confirm that both apps use the same user ids
+- [ ] Database encryption, backups and a tested restore
+- [ ] Request rate limiting at the gateway, and a spending cap in tokens or money
+- [ ] Dashboards and alerts based on `/internal/stats`
+- [ ] Confirm the AI provider's data retention policy
+- [ ] Legal review of the privacy policy and consent text
+- [ ] Row-level security in Postgres as a second line of defense
+- [ ] Load test with realistic traffic
 
-- 对外的 Agent 服务与计费
-- 企业私有化部署
+## Phase 2
 
-## 最后：现金流交易所
+- Mobile app that holds the user's keys
+- End-to-end encrypted private space
+- Live document editing with Yjs
+- Nostr change notices
+- LAN nodes that keep working offline
 
-法务通过后再接入。账本和撮合始终独立，基建层只读取已获准披露的结果。
+## Phase 3
 
-## 需要决定的事
+- Paid agent services for external customers
+- Private deployment for companies
 
-1. 平台是否可以持有明文？当前实现为可以，私密空间放在第二期。
-2. 第一批客户是企业还是个人？
-3. 本仓库是否开源，用什么许可证？目前没有 LICENSE 文件，即保留所有权利。
+## Last: cash flow exchange
+
+Connected only after legal approval. Its ledger and matching always stay separate; this layer reads only results approved for disclosure.

@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { SECRET, setup, until } from './helpers.ts';
 
-// 启动真实的 worker 进程，用本机假模型服务卡住它，再强制杀掉。
+// Starts a real worker process, blocks it with a fake local model service, then kills it.
 let t: Awaited<ReturnType<typeof setup>>;
 let hang = true;
 const requests: any[] = [];
@@ -11,9 +11,9 @@ const server = createServer(async (req, res) => {
   let body = '';
   for await (const c of req) body += c;
   requests.push(JSON.parse(body));
-  if (hang) return; // 不回应，模拟执行到一半
+  if (hang) return; // no answer: simulates being stuck halfway
   res.setHeader('content-type', 'application/json');
-  res.end(JSON.stringify({ choices: [{ message: { content: `结果${requests.length}` } }] }));
+  res.end(JSON.stringify({ choices: [{ message: { content: `result ${requests.length}` } }] }));
 });
 const children: ChildProcess[] = [];
 let port = 0;
@@ -39,11 +39,11 @@ afterAll(async () => {
   await t.db.end();
 });
 
-it('worker 执行到一半被 kill -9，另一个 worker 接手，只产生一份结果', async () => {
+it('after kill -9 mid-run another worker takes over and only one result exists', async () => {
   const s = await t.scene();
   await s.grant();
   const doc = await s.document();
-  const run = await s.word.startRun({ documentId: doc.id, sourceIds: [s.source.id], instruction: '写', idempotencyKey: 'k' });
+  const run = await s.word.startRun({ documentId: doc.id, sourceIds: [s.source.id], instruction: 'Write', idempotencyKey: 'k' });
   const first = worker();
   await until(async () => requests.length >= 3);
   first.kill('SIGKILL');
@@ -52,6 +52,6 @@ it('worker 执行到一半被 kill -9，另一个 worker 接手，只产生一�
   const r = await until(async () => { const x = await s.word.getRun(run.id); return x.status === 'succeeded' && x; }, 25_000);
   expect(r.finishedSteps).toHaveLength(4);
   expect((await t.db.query('select 1 from suggestions where run_id = $1', [run.id])).rowCount).toBe(1);
-  // 资料放在 user 消息里，system 消息只有我们自己的规则
-  expect(requests[0].messages[0].content).not.toContain('机密');
+  // material goes into the user message; the system message holds only our own rules
+  expect(requests[0].messages[0].content).not.toContain('Secret');
 }, 40_000);

@@ -4,7 +4,7 @@ export function onShutdown(fn: () => Promise<void>) {
     if (stopping) return;
     stopping = true;
     await fn().catch((e) => {
-      console.error('关闭时出错', (e as Error).message);
+      console.error('Error during shutdown', (e as Error).message);
       process.exitCode = 1;
     });
     process.exit();

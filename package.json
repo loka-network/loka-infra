@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Loka 基建层：统一授权、本体、记忆与 Agent 并行任务",
+  "description": "Shared access, ontology, memory and parallel agent tasks for Loka apps",
   "engines": {
     "node": ">=22.12"
   },

@@ -1,59 +1,77 @@
-# 隐私与授权
+# Privacy and access
 
-## 平台能看到什么
+## What the platform can see
 
-**当前版本不是端到端加密。** 内容以明文存在 Postgres 中，有数据库权限的人可以读到。生产环境应开启磁盘加密、限制数据库访问，并在产品里如实告诉用户。
+**This version is not end-to-end encrypted.** Content is stored as plain text in Postgres, and anyone with database access can read it. In production, encrypt the disks, restrict database access, and tell users the truth about it.
 
-端到端加密的"私密空间"计划在 App 上线后做，云端 AI 默认无法使用其中的内容。
+An end-to-end encrypted private space is planned for after the mobile app ships. Cloud AI will not be able to use its content by default.
 
-## 数据级别
+## Data levels
 
-| 级别 | 含义 | 谁能看 |
+| Level | Meaning | Who can see it |
 |---|---|---|
-| L0 | 可公开 | 工作区成员 |
-| L1 | 工作区共享 | 工作区成员 |
-| L2 | 私密 | **只有本人** |
-| L3 | 私钥、证件、账户、信用数据 | **不接收**，接口和数据库都会拒绝 |
+| L0 | Could be public | Workspace members |
+| L1 | Shared in the workspace | Workspace members |
+| L2 | Private | **Only the owner** |
+| L3 | Private keys, ID documents, accounts, credit data | **Not accepted**: the API and the database both reject it |
 
-- 聊天片段和记忆默认是 L2，实体默认是 L1。
-- 由片段产生的数据自动继承最高级别，不能手动调低。
-- 私密片段不能用来生成 L1 文档，否则内容会泄露给同事。
+- Sources and memories default to L2. Entities default to L1.
+- Data derived from sources inherits their highest level. It cannot be lowered.
+- Private sources cannot be used for an L1 document, because that would expose them to colleagues.
 
-系统按调用方声明的级别处理，**不会自动识别**证件号之类的内容。各应用不得把 L3 数据标成更低级别提交。
+The system trusts the level the app declares. **It does not detect sensitive content by itself**, so apps must not submit L3 data under a lower level.
 
-## 授权：开一次，之后自动
+## Grants: approve once, then automatic
 
-| 情况 | 是否需要授权 |
+| Situation | Grant needed? |
 |---|---|
-| 用户在数据所属的应用里自己查看 | 不需要 |
-| 另一个应用读取 | 需要 |
-| 任何 AI 处理，包括同一应用内 | 需要 |
+| A person works in the app the data came from | No |
+| Another app reads the data | Yes |
+| Any AI processing, even inside the same app | Yes |
 
-一条授权写明：**哪个项目、从哪个应用、给哪个应用、什么用途、最高什么级别、何时到期**。任何一项不符就拒绝。
+A grant states the **project, source app, target app, purpose, highest level and expiry**. If any part does not match, access is denied.
 
-- 授权必须由数据所在的应用发起。LokaWord 不能给自己开通 LokaChat 的权限。
-- 用户可以在任何应用里撤销，下一次读取立即生效。
-- 撤销不会删除已经生成的内容。
+| Purpose | Allows |
+|---|---|
+| `view` | Showing data in another app |
+| `ai.draft` | Using data to draft documents |
+| `ai.memory` | Letting AI propose memories from a source |
 
-规则集中在 `src/core/policy.ts` 一个函数里，所有读写都经过它。
+- Grants must be created in the app that holds the data. LokaWord cannot give itself access to LokaChat.
+- Users can revoke a grant from any app. It takes effect on the next read.
+- Revoking does not delete what was already generated.
 
-## 交易所隔离
+All rules live in one function in `src/core/policy.ts`.
 
-交易所和其他应用之间**双向禁止**，任何授权都不能绕过。要开放必须修改代码，并先经过法务确认。
+## Memories proposed by AI
 
-## 删除
+AI never stores a memory on its own. It creates candidates, and the user accepts, edits or rejects each one.
 
-- 记忆：物理删除，连同被它修正过的旧版本，并从索引中移除。
-- 片段：物理删除；正在使用它的任务会失败。
-- **由它们生成的文档、记忆不会自动删除**，界面上要提示用户。
-- 还没有整个账号的删除和导出功能。
+## Exchange isolation
 
-## Agent 安全
+Data cannot move between the exchange and the other apps **in either direction**, whatever grants exist. Opening this requires a code change and legal approval first.
 
-- 框架内的 Agent **没有任何工具**：不能联网、发消息或直接改文档，只能产出建议。
-- 资料与指令分开传给模型，并声明资料中的指令无效。这只能降低提示注入的风险，不能根除，所以仍需要用户确认。
-- 使用外部模型时，内容会发送给该服务商。上线前要确认对方的保留和训练政策。
+## Export and deletion
 
-## 审计
+| Action | Effect |
+|---|---|
+| Delete a memory | Physically deleted with the versions it replaced, and removed from the index |
+| Delete a source | Physically deleted with its candidates. Runs using it fail |
+| `GET /v1/me/export` | Returns everything the user owns in the current app |
+| `POST /v1/me/erase` | Deletes the user's private data in the current app |
+| Expiry | Expired data is unreadable at once and deleted by the hourly cleanup |
 
-`access_log` 记录谁、在哪个应用、因什么用途、访问了哪条数据、是否放行，不含正文。用户可以查看自己记录的界面还没有做。
+- Export and erasure cover **one app per call**, so an app cannot read or destroy another app's data. To close an account, call erase once for each app.
+- Erasure keeps L0 and L1 items because colleagues rely on them, and the access log because it contains no content. A private project stays while another app still has items in it.
+- **Documents and memories generated from a deleted source are not deleted automatically.** The interface must tell the user.
+- Backups are outside this system. Their retention period must be part of the privacy policy.
+
+## Agent safety
+
+- Agents in this framework **have no tools**. They cannot browse, send messages or edit documents.
+- Material is separated from instructions, and the model is told to ignore instructions inside it. This lowers the risk of prompt injection but does not remove it, which is why the user confirms every result.
+- With an external model, content is sent to that provider. Check its retention and training policy before launch.
+
+## Access log
+
+`access_log` records who accessed which item, from which app, for what purpose, and whether it was allowed. It never contains content. There is no screen for users to view it yet.

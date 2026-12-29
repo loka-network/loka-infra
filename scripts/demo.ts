@@ -11,7 +11,7 @@ import { InlineRunner } from '../src/runtime/runner.ts';
 import { createDispatcher, createServices } from '../src/services.ts';
 import { startLocalPg } from './local-pg.ts';
 
-// 用临时数据库完整演示第一期流程，跑完即清理。
+// Walks through the whole phase 1 flow on a temporary database, then cleans up.
 const SECRET = 'demo-secret-demo-secret-demo-secret';
 const dir = await mkdtemp(join(tmpdir(), 'loka-demo-'));
 const pg = await startLocalPg(join(dir, 'pg'), false);
@@ -27,40 +27,40 @@ const say = (s: string) => console.log(`\n▶ ${s}`);
 
 try {
   const chatClient = as('xiaoming', 'lokachat');
-  const { id: ws } = await chatClient.createWorkspace('演示工作区');
+  const { id: ws } = await chatClient.createWorkspace('Demo workspace');
   const chat = chatClient.workspace(ws);
   const word = as('xiaoming', 'lokaword').workspace(ws);
 
-  say('LokaChat：建立项目，保存选中的聊天和一条记忆');
-  const project = await chat.createEntity({ type: 'project', data: { name: 'A 项目', budget: '50 万' } });
-  const src = await chat.addSource({ projectId: project.id, externalId: 'msg-1', content: 'A 项目预算 50 万，月底交方案。' });
-  await chat.remember({ projectId: project.id, content: '客户希望方案突出数据安全', sourceIds: [src.id] });
+  say('LokaChat: create a project, save a selected message and a memory');
+  const project = await chat.createEntity({ type: 'project', data: { name: 'Project A', budget: 'USD 50,000' } });
+  const src = await chat.addSource({ projectId: project.id, externalId: 'msg-1', content: 'Project A has a budget of USD 50,000. The proposal is due at the end of the month.' });
+  await chat.remember({ projectId: project.id, content: 'The client wants the proposal to focus on data security', sourceIds: [src.id] });
 
-  say('LokaWord：还没有授权，读取项目应被拒绝');
+  say('LokaWord: no grant yet, so reading the project must be denied');
   await word.getEntity(project.id).then(
-    () => { throw new Error('不应成功'); },
-    (e) => { if (!(e instanceof LokaApiError) || e.status !== 403) throw e; console.log(`  被拒绝：${e.message}（${e.details.reason}）`); },
+    () => { throw new Error('Should not succeed'); },
+    (e) => { if (!(e instanceof LokaApiError) || e.status !== 403) throw e; console.log(`  Denied: ${e.message} (${e.details.reason})`); },
   );
 
-  say('LokaChat：用户开启一次授权，之后不再询问');
+  say('LokaChat: the user grants access once and is not asked again');
   await chat.grant({ projectId: project.id, toApp: 'lokaword', purposes: ['view', 'ai.draft'], maxLevel: 'L2' });
 
-  say('LokaWord：建立文档，启动 3 个并行步骤');
-  const doc = await word.createEntity({ type: 'document', projectId: project.id, level: 'L2', data: { title: 'A 项目方案' } });
-  const run = await word.startRun({ documentId: doc.id, sourceIds: [src.id], instruction: '写一份突出数据安全的项目方案', idempotencyKey: 'demo-1' });
+  say('LokaWord: create a document and start 3 parallel steps');
+  const doc = await word.createEntity({ type: 'document', projectId: project.id, level: 'L2', data: { title: 'Project A proposal' } });
+  const run = await word.startRun({ documentId: doc.id, sourceIds: [src.id], instruction: 'Write a project proposal that focuses on data security', idempotencyKey: 'demo-1' });
   let state = await word.getRun(run.id);
   for (let i = 0; i < 200 && !['succeeded', 'failed'].includes(state.status); i++) {
     await new Promise((r) => setTimeout(r, 50));
     state = await word.getRun(run.id);
   }
-  if (!state.suggestion) throw new Error(`任务没有成功：${state.status} ${state.errorCode}`);
-  console.log(`  完成步骤：${state.finishedSteps.join('、')}\n\n${state.suggestion.content}`);
+  if (!state.suggestion) throw new Error(`The run did not succeed: ${state.status} ${state.errorCode}`);
+  console.log(`  Finished steps: ${state.finishedSteps.join(', ')}\n\n${state.suggestion.content}`);
 
-  say('LokaWord：用户接受建议，写入文档');
+  say('LokaWord: the user accepts the suggestion and it is written to the document');
   const saved = await word.decide(state.suggestion.id, 'accept');
-  console.log(`  文档版本 ${doc.version} → ${saved!.version}`);
+  console.log(`  Document version ${doc.version} → ${saved!.version}`);
 
-  say('审计：谁因什么读了什么（不含正文）');
+  say('Audit: who read what, and why (never the content)');
   const { rows } = await db.query('select app, actor_kind, purpose, resource_kind, allowed, reason, count(*)::int as n from access_log group by 1,2,3,4,5,6 order by 1,2,3,4,5');
   console.table(rows);
 } finally {

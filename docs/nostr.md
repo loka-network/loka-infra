@@ -1,47 +1,47 @@
-# Nostr 与协议
+# Nostr and protocol
 
-**当前状态：只实现并测试了事件的加密和签名（`src/runtime/nostr.ts`），还没有连接任何 Relay。**
+**Status: only the encryption and signing of events is implemented and tested (`src/runtime/nostr.ts`). No relay is connected.**
 
-## 边界
+## Scope
 
-Nostr 只负责跨设备、跨组织的交换，不做内部数据库、任务队列或账本。
+Nostr carries messages between devices and organizations. It is not the internal database, job queue or ledger.
 
-| 可以放 | 不能放 |
+| Allowed | Not allowed |
 |---|---|
-| 加密的更新通知 | 聊天、文档、记忆的正文 |
-| 公开的 Agent 名片、服务目录 | 标题、摘要、向量 |
-| 跨组织的任务请求和结果（加密） | 信用、账户、订单数据 |
-| 获准公开的资产声明 | 任务心跳、内部状态 |
+| Encrypted change notices | Text of chats, documents or memories |
+| Public agent profiles and service listings | Titles, summaries, embeddings |
+| Tasks and results between organizations (encrypted) | Credit, account or order data |
+| Asset statements approved for publication | Task heartbeats, internal state |
 
-事件发出后无法保证所有 Relay 都会删除，所以能不发就不发。
+Once published, there is no guarantee that every relay will delete an event. Publish as little as possible.
 
-## LOKA-01 更新通知（草案）
+## LOKA-01 Change notice (draft)
 
-告诉用户自己的其他设备"某条数据有更新"。设备收到后仍要通过 API 取内容，并重新检查权限。
+Tells a user's other devices that an item changed. The device then fetches it through the API, where access is checked again.
 
 ```json
 {
   "kind": 30078,
-  "tags": [["d", "<随机值>"]],
-  "content": "<NIP-44 加密后的内容>"
+  "tags": [["d", "<random value>"]],
+  "content": "<NIP-44 encrypted content>"
 }
 ```
 
-解密后：
+Decrypted content:
 
 ```json
 { "v": 1, "resource": "entity", "id": "<uuid>", "version": 7 }
 ```
 
-- 使用 [NIP-78](https://github.com/nostr-protocol/nips/blob/master/78.md) 的通用应用数据 kind，不占用新编号。
-- `d` 必须是随机值，因为 Relay 能看到它。
-- 通知可能丢失、重复或乱序。接收方以 `version` 为准，并定期通过 API 补齐。
-- Relay 仍能看到发送者公钥和时间。NIP-44 也没有前向保密，所以内容只放 id 和版本号。
+- Uses the generic application data kind from [NIP-78](https://github.com/nostr-protocol/nips/blob/master/78.md), so no new kind number is needed.
+- `d` must be random because relays can read it.
+- Notices can be lost, repeated or reordered. Receivers rely on `version` and catch up through the API from time to time.
+- Relays still see the sender's public key and the time. NIP-44 has no forward secrecy, so the content holds only an id and a version.
 
-## LOKA-02 跨组织任务（未开始）
+## LOKA-02 Tasks between organizations (not started)
 
-NIP-90 已被官方仓库标为 unrecommended，建议改用针对具体场景的小规范。等有第一个真实的外部合作方时再定义。
+The official repository marks NIP-90 as unrecommended and suggests small, use-case-specific standards instead. We will define this format once there is a first external partner.
 
-## 什么时候提交正式 NIP
+## When to submit a NIP
 
-官方要求在适用时至少有两个客户端和一个 Relay 完整实现。先在自己的产品里用稳，再考虑提交。
+The official criteria ask for a full implementation in at least two clients and one relay, where applicable. We will prove the format in our own products first.

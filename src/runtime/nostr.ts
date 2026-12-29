@@ -1,7 +1,7 @@
 import { finalizeEvent, getPublicKey, type VerifiedEvent } from 'nostr-tools/pure';
 import * as nip44 from 'nostr-tools/nip44';
 
-/** 指针里只允许出现这些字段：没有正文、标题、摘要，也没有级别。 */
+/** The only fields a pointer may carry: no content, title, summary or level. */
 export interface SyncPointer {
   resource: 'entity' | 'memory';
   id: string;
@@ -9,13 +9,13 @@ export interface SyncPointer {
 }
 
 /**
- * 生成"某条数据有更新"的加密通知，用于用户自己的多台设备之间。
- * 使用 NIP-78 的通用应用数据 kind，不占用新的 kind 编号。
- * dTag 必须是随机值，不能用实体 id 或名称，因为 Relay 能看到它。
- * 目前未接入发布流程，见 docs/nostr.md。
+ * Builds an encrypted "something changed" notice between a user's own devices.
+ * Uses the generic NIP-78 application data kind, so no new kind number is needed.
+ * dTag must be random, never an entity id or name, because relays can read it.
+ * Not connected to any publishing flow yet; see docs/nostr.md.
  */
 export function buildSyncEvent(secretKey: Uint8Array, recipientPubkey: string, dTag: string, p: SyncPointer, now = Date.now()): VerifiedEvent {
-  const { resource, id, version } = p; // 显式挑字段，防止调用方多传内容
+  const { resource, id, version } = p; // pick fields explicitly so extra content cannot leak through
   const key = nip44.getConversationKey(secretKey, recipientPubkey);
   return finalizeEvent(
     { kind: 30078, created_at: Math.floor(now / 1000), tags: [['d', dTag]], content: nip44.encrypt(JSON.stringify({ v: 1, resource, id, version }), key) },
