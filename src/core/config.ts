@@ -18,6 +18,7 @@ const Env = z
         (u.protocol === 'https:' || (u.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(u.hostname)));
     })),
     TWIN_CHAT_KEY: opt(z.string().min(32)),
+    TWIN_MEMORY_REVIEW: z.enum(['0', '1']).default('0'),
     TWIN_WORLD_KEY: opt(z.string().min(32)),
     WORKFLOW_FILE: opt(z.string()),
     TASK_RUNNER: z.enum(['inline', 'hatchet']).default('inline'),

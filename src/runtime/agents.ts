@@ -60,7 +60,7 @@ export class AgentRuntime {
   }
 
   async execute(id: string, request: {
-    app: App; instruction: string; parents: Material[]; tools: string[]; context: ToolContext;
+    app: App | 'partner'; instruction: string; parents: Material[]; tools: string[]; context: ToolContext;
   }) {
     const agent = this.get(id);
     const handlers = request.tools.map((name) => {

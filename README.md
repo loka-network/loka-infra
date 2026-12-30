@@ -165,3 +165,47 @@ Enable the bridge first, then opt in each client. With a test account, link
 World, confirm the grant in Chat, request a summary and submit a report.
 Revoke in Chat and verify that another summary request fails. To roll back,
 restore direct routing in both clients before removing the bridge settings.
+
+## Phase 5 — delegated Twin collaboration
+
+Use the Twin ID issued by OAuth as the shared subject. Chat signs in the
+owner and World links its local user through the existing authorization code
+flow. Neither local user IDs nor display names confer cross-product access.
+No new login, grant database or shared vector namespace is required.
+
+| Route under /bridge/v1 | Service | Contract |
+| --- | --- | --- |
+| POST /open/twin/collaborate | World | Context request plus expected_twin_id |
+| POST /open/twin/report | World | Simulation event plus expected_twin_id |
+| GET /scout/oauth-apps/reports | Chat | Personal session, recent World reports |
+
+World supplies the expected subject as a consistency check. Infra resolves
+the bearer at Twin's profile endpoint, verifies the subject and required
+scope, then calls the scoped endpoint with the same token. Only partner-safe
+summaries enter the simulation. The report path requires a storage receipt.
+The owner can read past reports after revoking future access.
+
+### Rollout and verification
+
+1. Deploy Twin with partner record receipts and the owner reports endpoint.
+   Use persistent storage in production. Drain legacy World queues first.
+2. Deploy Infra with the existing bridge settings. Set TWIN_MEMORY_REVIEW=1
+   only when the configured model is approved to process the topic, decision
+   boundaries and partner-visible memory summaries. Leave it off for direct
+   scoped recall. Use a real model for review, as the development stub does
+   not generate selection arrays.
+3. Enable TWIN_COLLABORATION=1 on World workers and backend. Build Chat with
+   VITE_INFRA_GRANTS=1. Keep the service keys out of browser bundles.
+4. Link a test account, run a personal simulation and reload Chat. Check the
+   report under Twin growth. Verify a second account cannot see it. Revoke
+   the grant and confirm a new request fails.
+
+The selector sees at most eight summaries. The reviewer sees its shortlist
+and can only remove items. Both use the existing AgentRuntime inline without
+durable job payloads. Only original snippets still visible on a second read
+can be returned. Invalid selections fail closed. Neither agent can submit
+reports or manage grants. Allow up to 285 seconds for a reviewed request.
+
+To roll back, disable review, disable World collaboration, then rebuild Chat
+with the flag off before removing bridge routes. Do not replay uncertain
+writes. Revocation cannot retract information already delivered.
