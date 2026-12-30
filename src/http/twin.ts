@@ -130,5 +130,5 @@ export function twinBridge(settings: Settings, matches: (a: string, b: string) =
   app.post(delivery, async (c) => tools.resolve('deliver-report')(c.req.header('authorization')!, await c.req.json().catch(() => null)));
   app.post(context, async (c) => tools.resolve('twin-context')(c.req.header('authorization')!, await c.req.json().catch(() => null)));
   app.post(events, async (c) => tools.resolve('simulation-report')(c.req.header('authorization')!, await c.req.json().catch(() => null)));
-  return app;
+  return Object.assign(app, { toolNames: tools.names() });
 }

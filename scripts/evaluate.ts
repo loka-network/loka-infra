@@ -55,6 +55,9 @@ async function main() {
     const costs = config && db && new Costs(db, config.MODEL_DAILY_BUDGET_MICROS, config.MODEL_CALL_RESERVE_MICROS);
     const model = config && createModel({ ...config, costs });
     const report = await evaluate(model);
+    if (db && config?.CONTROL_PLANE === '1') {
+      await db.query("insert into control_history(action,detail) values ('evaluation',$1)", [report]);
+    }
     const json = JSON.stringify(report, null, 2);
     console.log(json);
     await writeFile('evaluation.json', json + '\n');

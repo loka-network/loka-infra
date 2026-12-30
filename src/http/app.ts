@@ -1,3 +1,4 @@
+import { controlPlane } from './control.ts';
 import { SpanStatusCode } from '@opentelemetry/api';
 import { routePath } from 'hono/route';
 import { observed, trace } from '../runtime/trace.ts';
@@ -107,6 +108,10 @@ export function createApp(s: Services, jwtSecret: string, opsToken?: string) {
   });
   app.notFound((c) => c.json({ error: { code: 'not_found', message: 'No such endpoint' } }, 404));
 
+  if (s.control) {
+    app.get('/control/', c => c.redirect('/control', 302));
+    app.route('/control', controlPlane(s, opsToken, sameSecret));
+  }
   if (s.twin?.TWIN_GATEWAY_URL) app.route('/bridge', twinBridge(s.twin, sameSecret));
 
   app.get('/healthz', async (c) => {

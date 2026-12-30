@@ -19,7 +19,8 @@ export function priceMicros(value: string | null) {
 /** Shared transport for LiteLLM and OpenAI-compatible endpoints. Never log prompts or raw errors. */
 export async function gateway(c: Config, path: 'chat/completions' | 'embeddings', body: Record<string, unknown>, app?: App | 'partner') {
   if (c.MODEL_DAILY_BUDGET_MICROS !== undefined && !c.costs) throw new Error('Missing model budget ledger');
-  const model = path === 'embeddings' ? c.EMBEDDING_MODEL! : c.MODEL_NAME!;
+  const model = path === 'embeddings' ? c.EMBEDDING_MODEL!
+    : c.costs && c.CONTROL_CHAT_MODELS.length ? await c.costs.route(c.MODEL_NAME!, c.CONTROL_CHAT_MODELS) : c.MODEL_NAME!;
   const source = app ?? 'system';
   const correlation = currentTrace();
   return observed('model.request', { 'loka.trace_id': correlation.traceId, app: source, operation: path, model }, async span => {
@@ -30,7 +31,7 @@ export async function gateway(c: Config, path: 'chat/completions' | 'embeddings'
       const res = await fetch(`${c.MODEL_BASE_URL!.replace(/\/$/, '')}/${path}`, {
         method: 'POST', redirect: 'error',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${c.MODEL_API_KEY}` },
-        body: JSON.stringify(body),
+        body: JSON.stringify({ ...body, model }),
         signal: AbortSignal.timeout(path === 'embeddings' ? 15000 : 120000),
       });
       if (c.MODEL_PROVIDER === 'litellm') bill.micros = priceMicros(res.headers.get('x-litellm-response-cost'));

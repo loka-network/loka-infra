@@ -91,6 +91,11 @@ export class Runs {
         [workspaceId, doc.projectId, doc.id, actor.userId, actor.app, r.instruction, sourceIds, doc.version, doc.level, r.idempotencyKey, hash, plan.id, plan.version, plan.digest],
       );
       if (rows[0]) {
+        // Only gate fresh submissions. Idempotent retries still return their original run.
+        const keys = ['workflow:' + plan.id, 'app:' + actor.app,
+          ...plan.steps.flatMap(step => ['agent:' + step.agent, ...step.tools.map(t => 'tool:' + t)])];
+        const gate = await c.query('select paused && $1::text[] as blocked from control_policy where singleton for share', [keys]);
+        if (gate.rows[0]?.blocked !== false) throw new AppError(409, 'admission_paused', 'New runs are paused for this configuration');
         await consume(c, this.limits, actor.userId, 'run');
         await enqueue(c, 'run.requested', { runId: rows[0].id });
         return map(rows[0]);

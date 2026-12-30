@@ -29,6 +29,8 @@ export class ToolRegistry<Handler extends (...args: never[]) => Promise<unknown>
     return this;
   }
 
+  names() { return [...this.handlers.keys()]; }
+
   resolve(name: string): Handler {
     const tool = this.handlers.get(name);
     if (!tool) throw new AppError(400, 'unknown_tool', 'Unknown tool: ' + name);
@@ -53,6 +55,9 @@ export class AgentRuntime {
       this.agents.set(agent.id, agent);
     }
   }
+
+  list() { return [...this.agents.values()]; }
+  toolNames() { return this.tools.names(); }
 
   get(id: string) {
     const agent = this.agents.get(id);

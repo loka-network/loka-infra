@@ -2,7 +2,9 @@
 
 The shared layer that lets LokaChat, LokaWord and future apps use the same projects, documents and memories with the user's permission, and lets several AI agents work in parallel.
 
-> **Phase 6** adds [operations, cost accounting and evaluation](docs/operations.md). Apply migrations before starting upgraded services. Twin integration, trace export and budget enforcement require explicit configuration.
+> **Phase 7** adds the [control plane](docs/control-plane.md) at `/control`. It is disabled by default. Apply migration 007 on every shared database before upgrading API or worker processes.
+
+Phase 6 includes [operations, cost accounting and evaluation](docs/operations.md). Apply migrations before starting upgraded services. Twin integration, trace export and budget enforcement require explicit configuration.
 
 The [ontology guide](docs/ontology.md) covers the shared entity schema, relation constraints and release checks. The compiled schema ships with the API.
 

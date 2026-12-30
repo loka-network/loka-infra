@@ -28,6 +28,9 @@ const Env = z
     DAILY_RUN_LIMIT: z.coerce.number().int().min(0).default(50),
     DAILY_EXTRACTION_LIMIT: z.coerce.number().int().min(0).default(200),
     /** Enables GET /internal/stats when set. */
+    CONTROL_PLANE: z.enum(['0', '1']).default('0'),
+    CONTROL_ADMIN_TOKEN: opt(z.string().min(32)),
+    CONTROL_CHAT_MODELS: list(z.string().min(1).max(120)),
     OPS_TOKEN: opt(z.string().min(24)),
     /** Comma-separated relay addresses. Change notices and partner tasks are off when empty. */
     NOSTR_RELAYS: list(z.url({ protocol: /^wss?$/ })),
@@ -50,6 +53,12 @@ const Env = z
     const need = (keys: (keyof typeof e)[], why: string) => {
       for (const k of keys) if (e[k] === undefined) ctx.addIssue({ code: 'custom', path: [k], message: `Required by ${why}` });
     };
+    if (e.CONTROL_PLANE === '1' && !e.OPS_TOKEN && !e.CONTROL_ADMIN_TOKEN)
+      ctx.addIssue({ code: 'custom', message: 'Configure a control plane credential' });
+    if (e.CONTROL_PLANE === '1' && e.OPS_TOKEN && [e.AUTH_JWT_SECRET, e.TWIN_CHAT_KEY, e.TWIN_WORLD_KEY, e.MODEL_API_KEY].includes(e.OPS_TOKEN))
+      ctx.addIssue({ code: 'custom', message: 'Use a distinct operations token' });
+    if (e.CONTROL_ADMIN_TOKEN && [e.OPS_TOKEN, e.AUTH_JWT_SECRET, e.TWIN_CHAT_KEY, e.TWIN_WORLD_KEY, e.MODEL_API_KEY].includes(e.CONTROL_ADMIN_TOKEN))
+      ctx.addIssue({ code: 'custom', message: 'Use a distinct control plane admin token' });
     if (e.MODEL_DAILY_BUDGET_MICROS !== undefined) {
       need(['MODEL_CALL_RESERVE_MICROS'], 'model budget');
       if (e.MODEL_PROVIDER !== 'litellm' || e.MEMORY_INDEX === 'mem0')
