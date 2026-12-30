@@ -1,7 +1,7 @@
 import type { App } from '../core/types.ts';
 import { gateway } from './gateway.ts';
 import { z } from 'zod';
-import type { Config } from '../core/config.ts';
+import type { MeteredConfig as Config } from '../modules/costs.ts';
 
 export interface Model {
   generate(p: { app?: App | 'partner'; role: string; instruction: string; material: { label: string; text: string }[] }): Promise<string>;

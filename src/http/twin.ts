@@ -1,3 +1,4 @@
+import { AppError } from '../core/errors.ts';
 import { reviewMemories } from '../runtime/twin.ts';
 import type { Model } from '../runtime/model.ts';
 import { Hono } from 'hono';
@@ -83,7 +84,10 @@ export function twinBridge(settings: Settings, matches: (a: string, b: string) =
     let selected: string[];
     try {
       selected = await reviewMemories(settings.reviewModel, query.topic, data.memory_snippets, data.boundaries);
-    } catch { return bad(502); }
+    } catch (error) {
+      if (error instanceof AppError && error.status === 429) return bad(429);
+      return bad(502);
+    }
     // Recheck consent and visibility after potentially slow model calls.
     const current = await recall();
     if (current instanceof Response) return current;

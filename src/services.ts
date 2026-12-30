@@ -1,3 +1,4 @@
+import { Costs } from './modules/costs.ts';
 import { readFile } from 'node:fs/promises';
 import { Workflows } from './runtime/workflows.ts';
 import type { Config } from './core/config.ts';
@@ -21,7 +22,7 @@ import { Relays } from './nostr/relays.ts';
 import { createModel, type Model } from './runtime/model.ts';
 import { InlineRunner, type TaskRunner } from './runtime/runner.ts';
 
-export function createServices(db: Db, o: { twin?: import('./http/twin.ts').Settings; workflows?: Workflows; index: MemoryIndex; model: Model; limits?: Partial<Limits>; nostr?: NostrIdentity }) {
+export function createServices(db: Db, o: { costs?: Costs; twin?: import('./http/twin.ts').Settings; workflows?: Workflows; index: MemoryIndex; model: Model; limits?: Partial<Limits>; nostr?: NostrIdentity }) {
   const access = new Access(db);
   const sources = new Sources(db, access);
   const entities = new Entities(db, access, sources);
@@ -33,7 +34,7 @@ export function createServices(db: Db, o: { twin?: import('./http/twin.ts').Sett
   const partnerTasks = new PartnerTasks(db, o.model, limits, o.nostr);
   const account = new Account(db, memories);
   const maintenance = new Maintenance(db, memories);
-  return { twin: o.twin, db, access, sources, entities, memories, candidates, runs, account, maintenance, devices, partnerTasks, nostr: o.nostr, closeIndex: () => o.index.close() };
+  return { costs: o.costs ?? new Costs(db), twin: o.twin, db, access, sources, entities, memories, candidates, runs, account, maintenance, devices, partnerTasks, nostr: o.nostr, closeIndex: () => o.index.close() };
 }
 export type Services = ReturnType<typeof createServices>;
 
@@ -44,12 +45,14 @@ export function nostrFromConfig(c: Config): NostrIdentity | undefined {
 }
 
 export async function servicesFromConfig(c: Config, db: Db): Promise<Services> {
-  const model = createModel(c);
+  const costs = new Costs(db, c.MODEL_DAILY_BUDGET_MICROS, c.MODEL_CALL_RESERVE_MICROS);
+  const metered = { ...c, costs };
+  const model = createModel(metered);
   const workflows = new Workflows(model, c.WORKFLOW_FILE ? JSON.parse(await readFile(c.WORKFLOW_FILE, 'utf8')) : {});
   if (c.MEMORY_INDEX === 'pgvector') await db.query('select memory_id, embedding::vector from memory_vectors limit 0');
   const index = c.MEMORY_INDEX === 'mem0' ? await createMem0Index(c)
-    : c.MEMORY_INDEX === 'pgvector' ? new VectorIndex(db, c) : new PostgresIndex(db);
-  return createServices(db, { twin: { reviewModel: c.TWIN_MEMORY_REVIEW === '1' ? model : undefined, TWIN_GATEWAY_URL: c.TWIN_GATEWAY_URL, TWIN_CHAT_KEY: c.TWIN_CHAT_KEY, TWIN_WORLD_KEY: c.TWIN_WORLD_KEY }, index, model, workflows, limits: { run: c.DAILY_RUN_LIMIT, extraction: c.DAILY_EXTRACTION_LIMIT, partner_task: c.DAILY_PARTNER_TASK_LIMIT }, nostr: nostrFromConfig(c) });
+    : c.MEMORY_INDEX === 'pgvector' ? new VectorIndex(db, metered) : new PostgresIndex(db);
+  return createServices(db, { costs, twin: { reviewModel: c.TWIN_MEMORY_REVIEW === '1' ? model : undefined, TWIN_GATEWAY_URL: c.TWIN_GATEWAY_URL, TWIN_CHAT_KEY: c.TWIN_CHAT_KEY, TWIN_WORLD_KEY: c.TWIN_WORLD_KEY }, index, model, workflows, limits: { run: c.DAILY_RUN_LIMIT, extraction: c.DAILY_EXTRACTION_LIMIT, partner_task: c.DAILY_PARTNER_TASK_LIMIT }, nostr: nostrFromConfig(c) });
 }
 
 export async function runnerFromConfig(c: Config, s: Services): Promise<TaskRunner> {

@@ -1,3 +1,4 @@
+import { startTelemetry } from './telemetry.ts';
 import { loadConfig } from '../core/config.ts';
 import { createDb } from '../db/db.ts';
 import { createDispatcher, runnerFromConfig, servicesFromConfig } from '../services.ts';
@@ -5,6 +6,7 @@ import { onShutdown } from './shutdown.ts';
 
 const config = loadConfig();
 const db = createDb(config.DATABASE_URL, 20);
+const telemetry = startTelemetry();
 const services = await servicesFromConfig(config, db);
 const runner = await runnerFromConfig(config, services);
 const dispatcher = createDispatcher(services, runner, { leaseMs: config.WORKER_LEASE_MS });
@@ -19,4 +21,5 @@ onShutdown(async () => {
   await runner.stop();
   await services.closeIndex();
   await db.end();
+  await telemetry?.shutdown();
 });

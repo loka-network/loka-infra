@@ -20,7 +20,8 @@ export interface IndexedMemory {
  * The memories table is the source of truth, including for access decisions.
  */
 export interface MemoryIndex {
-  upsert(m: IndexedMemory, c?: Queryable): Promise<void>;
+  prepare?(content: string, app: App): Promise<string>;
+  upsert(m: IndexedMemory, c?: Queryable, prepared?: string): Promise<void>;
   remove(id: string, c?: Queryable): Promise<void>;
   search(q: { app?: App; workspaceId: string; projectId: string; query: string; limit: number }): Promise<string[]>;
   close(): Promise<void>;
@@ -54,8 +55,10 @@ export class PostgresIndex implements MemoryIndex {
 export class VectorIndex extends PostgresIndex {
   constructor(db: Db, private config: Config) { super(db); }
 
-  async upsert(m: IndexedMemory, c: Queryable = this.db) {
-    const vector = await embed(this.config, m.content, m.app);
+  prepare(content: string, app: App) { return embed(this.config, content, app); }
+
+  async upsert(m: IndexedMemory, c: Queryable = this.db, prepared?: string) {
+    const vector = prepared ?? await embed(this.config, m.content, m.app);
     await c.query(
       `insert into memory_vectors (memory_id, model, embedding)
        select m.id, $2, $3::vector from memories m where m.id = $1 and ${LIVE_MEMORY}

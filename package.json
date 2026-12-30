@@ -19,11 +19,17 @@
     "test": "vitest run",
     "check": "npm run typecheck && npm test",
     "vector:setup": "tsx --env-file-if-exists=.env scripts/vector-setup.ts",
-    "gateway:smoke": "tsx --env-file-if-exists=.env scripts/gateway-smoke.ts"
+    "gateway:smoke": "tsx --env-file-if-exists=.env scripts/gateway-smoke.ts",
+    "eval": "tsx scripts/evaluate.ts",
+    "eval:live": "tsx --env-file-if-exists=.env scripts/evaluate.ts --live"
   },
   "dependencies": {
     "@hatchet-dev/typescript-sdk": "^1.53.1",
     "@hono/node-server": "^2.2.0",
+    "@opentelemetry/api": "1.9.1",
+    "@opentelemetry/exporter-trace-otlp-http": "0.223.3",
+    "@opentelemetry/sdk-trace-node": "2.12.2",
+    "@prometheus-io/client": "^0.16.1",
     "hono": "^5.0.6",
     "mem0ai": "3.3.1",
     "nostr-tools": "^2.27.0",

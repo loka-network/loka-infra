@@ -1,0 +1,18 @@
+groups:
+  - name: loka-infra
+    rules:
+      - alert: LokaBudgetPressure
+        expr: sum by (job,instance) (loka_model_spent_micros{job="loka-infra"} + loka_model_held_micros{job="loka-infra"}) >= 0.8 * loka_budget_micros{job="loka-infra"}
+        for: 2m
+        labels: { severity: warning }
+        annotations: { summary: "At least 80% of today's model budget is spent or reserved" }
+      - alert: LokaUnknownPrice
+        expr: loka_model_unpriced{job="loka-infra"} > 0 and on(job,instance) loka_budget_micros{job="loka-infra"}
+        for: 5m
+        labels: { severity: warning }
+        annotations: { summary: "Check LiteLLM cost headers and remaining reservations" }
+      - alert: LokaWorkerBacklog
+        expr: loka_oldest_job_wait_seconds{job="loka-infra"} > 300
+        for: 5m
+        labels: { severity: warning }
+        annotations: { summary: "Queued work is waiting more than five minutes" }

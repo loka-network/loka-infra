@@ -1,3 +1,4 @@
+import { agentTrace, observed } from './trace.ts';
 import { z } from 'zod';
 import type { App } from '../core/types.ts';
 import { AppError } from '../core/errors.ts';
@@ -67,10 +68,17 @@ export class AgentRuntime {
       if (!agent.tools.includes(name)) throw new AppError(403, 'tool_denied', 'Tool is not allowed for this agent');
       return this.tools.resolve(name);
     });
-    const inputs = await Promise.all(handlers.map((handler) => handler(request.context)));
-    return this.model.generate({
-      app: request.app, instruction: request.instruction, role: agent.role,
-      material: [...request.parents, ...inputs.flat()],
+    return agentTrace(id, async () => {
+      const inputs = await Promise.all(handlers.map((handler, i) =>
+        observed('tool.read', { tool: request.tools[i]! }, async span => {
+          const result = await handler(request.context);
+          span.setAttribute('loka.items', result.length);
+          return result;
+        })));
+      return this.model.generate({
+        app: request.app, instruction: request.instruction, role: agent.role,
+        material: [...request.parents, ...inputs.flat()],
+      });
     });
   }
 }

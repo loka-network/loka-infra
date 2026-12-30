@@ -9,6 +9,7 @@ export class Maintenance {
     return tx(this.db, async (c) => {
       const { rows } = await c.query("select pg_try_advisory_xact_lock(hashtext('loka-cleanup')) as ok");
       if (!rows[0].ok) return null;
+      await c.query("delete from model_usage_daily where day < (now() at time zone 'utc')::date - 90");
       const expired = await c.query('select id from memories where expires_at <= now() limit 1000');
       const memories = await this.memories.deleteChains(c, expired.rows.map((r) => r.id));
       const n = async (sql: string, p: unknown[] = []) => (await c.query(sql, p)).rowCount ?? 0;

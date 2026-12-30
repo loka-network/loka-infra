@@ -1,3 +1,4 @@
+import { trace } from '../runtime/trace.ts';
 import { createHash } from 'node:crypto';
 import { AppError, notFound } from '../core/errors.ts';
 import { levelAtMost, type Actor, type App, type Level } from '../core/types.ts';
@@ -134,7 +135,7 @@ export class Runs {
       const parent = plan.steps.find((s) => s.id === id)!;
       return { label: this.workflows.runtime.get(parent.agent).role, text };
     });
-    const output = await this.workflows.runtime.execute(node.agent, {
+    const output = await trace(runId, () => this.workflows.runtime.execute(node.agent, {
       app: run.app, instruction: run.instruction, parents, tools: node.tools,
       context: {
         sources: async () => sources.map((s) => ({ label: 'Source selected by the user', text: s.content })),
@@ -144,7 +145,7 @@ export class Runs {
           return found.filter((m) => levelAtMost(m.level, run.level)).map((m) => ({ label: 'Project memory', text: m.content }));
         },
       },
-    });
+    }));
 
     if (step !== plan.output) {
       await this.db.query('insert into run_steps (run_id, step, output) values ($1,$2,$3) on conflict do nothing', [runId, step, output]);

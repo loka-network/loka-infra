@@ -2,7 +2,7 @@
 
 The shared layer that lets LokaChat, LokaWord and future apps use the same projects, documents and memories with the user's permission, and lets several AI agents work in parallel.
 
-> **Status: phase 1, backend complete enough to integrate, not production ready.** The full flow runs locally and is tested. The real products, a real AI model and a deployed Nostr relay are not connected yet. See the [roadmap](docs/roadmap.md).
+> **Phase 6** adds [operations, cost accounting and evaluation](docs/operations.md). Apply migrations before starting upgraded services. Twin integration, trace export and budget enforcement require explicit configuration.
 
 The [ontology guide](docs/ontology.md) covers the shared entity schema, relation constraints and release checks. The compiled schema ships with the API.
 

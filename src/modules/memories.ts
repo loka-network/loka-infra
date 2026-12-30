@@ -119,13 +119,25 @@ export class Memories {
 
   /** Called by the worker. Rebuilds one index entry from current facts, so repeats and reordering are safe. */
   async sync(memoryId: string) {
+    // Metering uses a separate transaction. Embed before the lock, then recheck liveness.
+    let prepared: string | undefined;
+    let original: string | undefined;
+    if (this.index.prepare) {
+      const { rows } = await this.db.query(`select * from memories m where id = $1 and ${LIVE}`, [memoryId]);
+      if (rows[0]) {
+        const memory = map(rows[0]);
+        original = memory.content;
+        prepared = await this.index.prepare(memory.content, memory.originApp);
+      }
+    }
     await tx(this.db, async (c) => {
       // One at a time per memory; otherwise a deleted memory could be written back to the index
       await c.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [memoryId]);
       const { rows } = await c.query(`select * from memories m where id = $1 and ${LIVE}`, [memoryId]);
       if (!rows[0]) return this.index.remove(memoryId, c);
       const m = map(rows[0]);
-      await this.index.upsert({ app: m.originApp, id: m.id, workspaceId: m.workspaceId, projectId: m.projectId!, ownerId: m.ownerId, content: m.content }, c);
+      if (this.index.prepare && original !== m.content) throw new Error('Memory changed during indexing');
+      await this.index.upsert({ app: m.originApp, id: m.id, workspaceId: m.workspaceId, projectId: m.projectId!, ownerId: m.ownerId, content: m.content }, c, prepared);
     });
   }
 

@@ -1,6 +1,10 @@
+import { SpanStatusCode } from '@opentelemetry/api';
+import { routePath } from 'hono/route';
+import { observed, trace } from '../runtime/trace.ts';
+import { metrics } from './metrics.ts';
 import { twinBridge } from './twin.ts';
 import { identifier } from '../runtime/agents.ts';
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { sign, verify } from 'hono/jwt';
@@ -79,6 +83,20 @@ const sameSecret = (a: string, b: string) => timingSafeEqual(createHash('sha256'
 export function createApp(s: Services, jwtSecret: string, opsToken?: string) {
   const app = new Hono<{ Variables: { actor: Actor } }>();
 
+  const monitor = metrics(s);
+  app.use('*', async (c, next) => {
+    const id = randomUUID();
+    const start = performance.now();
+    await trace(id, () => observed('http.request', { 'loka.trace_id': id }, async span => {
+      await next();
+      span.setAttributes({ 'http.route': routePath(c, -1), 'http.response.status_code': c.res.status });
+      if (c.res.status >= 500) span.setStatus({ code: SpanStatusCode.ERROR });
+    }));
+    c.header('X-Trace-Id', id);
+    const route = routePath(c, -1) || 'unmatched';
+    monitor.duration.observe({ route, status: Math.floor(c.res.status / 100) + 'xx' }, (performance.now() - start) / 1000);
+  });
+
   app.onError((e, c) => {
     if (e instanceof AppError) return c.json({ error: { code: e.code, message: e.message, details: e.details } }, e.status);
     if (e instanceof z.ZodError)
@@ -96,9 +114,16 @@ export function createApp(s: Services, jwtSecret: string, opsToken?: string) {
     return c.json({ ok: true, ontologyVersion: ONTOLOGY_VERSION });
   });
 
-  app.get('/internal/stats', async (c) => {
+  app.use('/internal/*', async (c, next) => {
     if (!opsToken || !sameSecret(c.req.header('authorization') ?? '', `Bearer ${opsToken}`)) return c.notFound();
-    return c.json(await s.maintenance.stats());
+    c.header('Cache-Control', 'no-store');
+    await next();
+  });
+  app.get('/internal/stats', async c => c.json(await s.maintenance.stats()));
+  app.get('/internal/metrics', () => monitor.scrape());
+  app.get('/internal/costs', async c => {
+    const days = z.coerce.number().int().min(1).max(90).parse(c.req.query('days') ?? '1');
+    return c.json(await s.costs.report(days));
   });
 
   app.use('/v1/*', bodyLimit({ maxSize: 2 * 1024 * 1024 }), async (c, next) => {

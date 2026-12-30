@@ -37,6 +37,8 @@ const Env = z
     DAILY_PARTNER_TASK_LIMIT: z.coerce.number().int().min(0).default(100),
     MEMORY_INDEX: z.enum(['postgres', 'mem0', 'pgvector']).default('postgres'),
     MODEL_PROVIDER: z.enum(['stub', 'openai-compatible', 'litellm']).default('stub'),
+    MODEL_DAILY_BUDGET_MICROS: opt(z.coerce.number().int().nonnegative()),
+    MODEL_CALL_RESERVE_MICROS: opt(z.coerce.number().int().positive()),
     MODEL_BASE_URL: opt(z.url()),
     MODEL_API_KEY: opt(z.string()),
     MODEL_NAME: opt(z.string()),
@@ -48,6 +50,11 @@ const Env = z
     const need = (keys: (keyof typeof e)[], why: string) => {
       for (const k of keys) if (e[k] === undefined) ctx.addIssue({ code: 'custom', path: [k], message: `Required by ${why}` });
     };
+    if (e.MODEL_DAILY_BUDGET_MICROS !== undefined) {
+      need(['MODEL_CALL_RESERVE_MICROS'], 'model budget');
+      if (e.MODEL_PROVIDER !== 'litellm' || e.MEMORY_INDEX === 'mem0')
+        ctx.addIssue({ code: 'custom', message: 'Model budgets require LiteLLM and a managed memory index' });
+    }
     if (e.TWIN_GATEWAY_URL) {
       need(['TWIN_CHAT_KEY', 'TWIN_WORLD_KEY'], 'Twin bridge');
       if (e.TWIN_CHAT_KEY === e.TWIN_WORLD_KEY) ctx.addIssue({ code: 'custom', message: 'Use separate Twin keys' });
