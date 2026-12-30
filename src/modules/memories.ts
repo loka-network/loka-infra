@@ -5,7 +5,7 @@ import { enqueue } from '../db/outbox.ts';
 import { decodeCursor, slicePage, type Page, type PageRequest } from '../db/page.ts';
 import { guard, type Access, type Guarded } from './access.ts';
 import { noteChange } from './devices.ts';
-import type { MemoryIndex } from './memory-index.ts';
+import { LIVE_MEMORY as LIVE, type MemoryIndex } from './memory-index.ts';
 import type { Sources } from './sources.ts';
 
 export interface Memory extends Guarded {
@@ -14,7 +14,6 @@ export interface Memory extends Guarded {
   supersedes: string | null;
 }
 const map = (r: any): Memory => ({ ...guard('memory', r), content: r.content, sourceIds: r.source_ids, supersedes: r.supersedes });
-const LIVE = 'not exists (select 1 from memories n where n.supersedes = m.id) and (m.expires_at is null or m.expires_at > now())';
 
 export class Memories {
   constructor(private db: Db, private access: Access, private sources: Sources, private index: MemoryIndex) {}
@@ -86,7 +85,7 @@ export class Memories {
   /** The index proposes ids; the memories table decides whether they are still valid and visible. */
   async search(actor: Actor, project: Guarded, query: string, limit: number, purpose: Purpose): Promise<Memory[]> {
     await this.access.requireMember(actor, project.workspaceId);
-    const ids = await this.index.search({ workspaceId: project.workspaceId, projectId: project.id, query, limit: limit * 4 });
+    const ids = await this.index.search({ app: actor.app, workspaceId: project.workspaceId, projectId: project.id, query, limit: limit * 4 });
     const { rows } = await this.db.query(
       `select m.* from memories m where id = any($1::uuid[]) and workspace_id = $2 and project_id = $3 and ${LIVE} order by array_position($1::uuid[], id)`,
       [ids, project.workspaceId, project.id],
@@ -124,9 +123,9 @@ export class Memories {
       // One at a time per memory; otherwise a deleted memory could be written back to the index
       await c.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [memoryId]);
       const { rows } = await c.query(`select * from memories m where id = $1 and ${LIVE}`, [memoryId]);
-      if (!rows[0]) return this.index.remove(memoryId);
+      if (!rows[0]) return this.index.remove(memoryId, c);
       const m = map(rows[0]);
-      await this.index.upsert({ id: m.id, workspaceId: m.workspaceId, projectId: m.projectId!, ownerId: m.ownerId, content: m.content });
+      await this.index.upsert({ app: m.originApp, id: m.id, workspaceId: m.workspaceId, projectId: m.projectId!, ownerId: m.ownerId, content: m.content }, c);
     });
   }
 

@@ -41,7 +41,7 @@ export class PartnerTasks {
     if (!rows[0]) return;
     // The partner may have been removed since the request arrived
     if (!this.nostr?.partners.includes(partner)) return this.fail(partner, taskId, 'not_allowed');
-    const output = await this.model.generate({ role: 'Assistant for a partner organization', instruction: rows[0].instruction, material: [{ label: 'Input', text: rows[0].input }] });
+    const output = await this.model.generate({ app: 'partner', role: 'Assistant for a partner organization', instruction: rows[0].instruction, material: [{ label: 'Input', text: rows[0].input }] });
     try {
       await this.finish(partner, { taskId, status: 'succeeded', output });
     } catch (e) {

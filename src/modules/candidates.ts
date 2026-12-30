@@ -57,7 +57,7 @@ export class Candidates {
     try {
       const [source] = await this.sources.load(workspace_id, [sourceId]);
       await this.access.authorize({ userId: user_id, app, kind: 'agent' }, 'read', 'ai.memory', [source!]);
-      const facts = [...new Set(await this.model.extractFacts(source!.content))];
+      const facts = [...new Set(await this.model.extractFacts(source!.content, app))];
       await tx(this.db, async (c) => {
         const done = await c.query("update extractions set status = 'succeeded', updated_at = now() where source_id = $1 and status = 'queued'", [sourceId]);
         if (!done.rowCount) return;

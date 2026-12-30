@@ -17,7 +17,9 @@
     "start:worker": "tsx --env-file-if-exists=.env src/main/worker.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "check": "npm run typecheck && npm test"
+    "check": "npm run typecheck && npm test",
+    "vector:setup": "tsx --env-file-if-exists=.env scripts/vector-setup.ts",
+    "gateway:smoke": "tsx --env-file-if-exists=.env scripts/gateway-smoke.ts"
   },
   "dependencies": {
     "@hatchet-dev/typescript-sdk": "^1.53.1",

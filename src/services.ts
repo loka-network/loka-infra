@@ -8,7 +8,7 @@ import { Devices, type NostrIdentity } from './modules/devices.ts';
 import { Entities } from './modules/entities.ts';
 import { Maintenance } from './modules/maintenance.ts';
 import { Memories } from './modules/memories.ts';
-import { createMem0Index, PostgresIndex, type MemoryIndex } from './modules/memory-index.ts';
+import { createMem0Index, PostgresIndex, VectorIndex, type MemoryIndex } from './modules/memory-index.ts';
 import { PartnerTasks } from './modules/partner-tasks.ts';
 import { Runs } from './modules/runs.ts';
 import { Sources } from './modules/sources.ts';
@@ -42,7 +42,9 @@ export function nostrFromConfig(c: Config): NostrIdentity | undefined {
 }
 
 export async function servicesFromConfig(c: Config, db: Db): Promise<Services> {
-  const index = c.MEMORY_INDEX === 'mem0' ? await createMem0Index(c) : new PostgresIndex(db);
+  if (c.MEMORY_INDEX === 'pgvector') await db.query('select memory_id, embedding::vector from memory_vectors limit 0');
+  const index = c.MEMORY_INDEX === 'mem0' ? await createMem0Index(c)
+    : c.MEMORY_INDEX === 'pgvector' ? new VectorIndex(db, c) : new PostgresIndex(db);
   return createServices(db, { index, model: createModel(c), limits: { run: c.DAILY_RUN_LIMIT, extraction: c.DAILY_EXTRACTION_LIMIT, partner_task: c.DAILY_PARTNER_TASK_LIMIT }, nostr: nostrFromConfig(c) });
 }
 

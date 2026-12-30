@@ -1,7 +1,13 @@
+import type { App } from '../core/types.ts';
 import type { Config } from '../core/config.ts';
-import type { Db } from '../db/db.ts';
+import type { Db, Queryable } from '../db/db.ts';
+
+export { terms } from './recall.ts';
+import { bm25, CJK, fuse, terms } from './recall.ts';
+import { embed } from '../runtime/gateway.ts';
 
 export interface IndexedMemory {
+  app?: App;
   id: string;
   workspaceId: string;
   projectId: string;
@@ -14,41 +20,72 @@ export interface IndexedMemory {
  * The memories table is the source of truth, including for access decisions.
  */
 export interface MemoryIndex {
-  upsert(m: IndexedMemory): Promise<void>;
-  remove(id: string): Promise<void>;
-  search(q: { workspaceId: string; projectId: string; query: string; limit: number }): Promise<string[]>;
+  upsert(m: IndexedMemory, c?: Queryable): Promise<void>;
+  remove(id: string, c?: Queryable): Promise<void>;
+  search(q: { app?: App; workspaceId: string; projectId: string; query: string; limit: number }): Promise<string[]>;
   close(): Promise<void>;
 }
 
-const STOP = new Set('the and for with that this from are was has have not but you your our its their will'.split(' '));
-/** Words for most languages, character pairs for Chinese and Japanese, which do not put spaces between words. */
-export function terms(s: string): Set<string> {
-  const out = new Set<string>();
-  for (const w of s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []) {
-    if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(w)) for (let i = 0; i < Math.max(1, w.length - 1); i++) out.add(w.slice(i, i + 2));
-    else if (w.length > 1 && !STOP.has(w)) out.add(w);
+type Search = Parameters<MemoryIndex['search']>[0];
+export const LIVE_MEMORY = 'not exists (select 1 from memories n where n.supersedes = m.id) and (m.expires_at is null or m.expires_at > now())';
+
+export class PostgresIndex implements MemoryIndex {
+  constructor(protected db: Db) {}
+  async upsert(_m: IndexedMemory, _c?: Queryable) {}
+  async remove(_id: string, _c?: Queryable) {}
+  async close() {}
+  async search(q: Search) {
+    const words = terms(q.query);
+    if (!words.size) return [];
+    // Terms contain only letters and digits. Match across all ages before reranking.
+    const cjk = [...words].filter((w) => CJK.test(w)).map((w) => '%' + w + '%');
+    const { rows } = await this.db.query(
+      `with query as (select to_tsquery('simple', $3) as ts)
+       select m.id, m.content from memories m cross join query
+       where m.workspace_id = $1 and m.project_id = $2 and ${LIVE_MEMORY}
+       and (to_tsvector('simple', m.content) @@ ts or lower(m.content) like any($4::text[]))
+       order by ts_rank(to_tsvector('simple', m.content), ts) desc, m.id limit $5`,
+      [q.workspaceId, q.projectId, [...words].join(' | '), cjk, Math.max(256, q.limit * 4)],
+    );
+    return bm25(words, rows).slice(0, q.limit);
   }
-  return out;
 }
 
-/** Keyword matching without a model, for development. Looks at the latest 1000 memories only. */
-export class PostgresIndex implements MemoryIndex {
-  constructor(private db: Db) {}
-  async upsert() {}
-  async remove() {}
-  async close() {}
-  async search(q: { workspaceId: string; projectId: string; query: string; limit: number }) {
-    const { rows } = await this.db.query(
-      'select id, content from memories where workspace_id = $1 and project_id = $2 order by created_at desc limit 1000',
-      [q.workspaceId, q.projectId],
+export class VectorIndex extends PostgresIndex {
+  constructor(db: Db, private config: Config) { super(db); }
+
+  async upsert(m: IndexedMemory, c: Queryable = this.db) {
+    const vector = await embed(this.config, m.content, m.app);
+    await c.query(
+      `insert into memory_vectors (memory_id, model, embedding)
+       select m.id, $2, $3::vector from memories m where m.id = $1 and ${LIVE_MEMORY}
+       on conflict (memory_id) do update set model = excluded.model, embedding = excluded.embedding`,
+      [m.id, this.config.EMBEDDING_MODEL, vector],
     );
-    const want = terms(q.query);
-    return rows
-      .map((r) => ({ id: r.id as string, score: [...terms(r.content)].filter((t) => want.has(t)).length }))
-      .filter((r) => r.score > 0)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, q.limit)
-      .map((r) => r.id);
+  }
+
+  async remove(id: string, c: Queryable = this.db) {
+    await c.query('delete from memory_vectors where memory_id = $1', [id]);
+  }
+
+  async search(q: Search) {
+    const limit = Math.max(24, q.limit);
+    const lexical = await super.search({ ...q, limit });
+    let vector: string;
+    try {
+      vector = await embed(this.config, q.query, q.app);
+    } catch {
+      console.warn('Embedding unavailable; using lexical memory search');
+      return lexical.slice(0, q.limit);
+    }
+    const { rows } = await this.db.query(
+      `select m.id from memory_vectors v join memories m on m.id = v.memory_id
+       where m.workspace_id = $1 and m.project_id = $2 and v.model = $3 and ${LIVE_MEMORY}
+         and case when vector_dims(v.embedding) = $4 then (v.embedding <=> $5::vector) <= 1 - $7::float8 else false end
+       order by v.embedding <=> $5::vector, m.id limit $6`,
+      [q.workspaceId, q.projectId, this.config.EMBEDDING_MODEL, this.config.EMBEDDING_DIMS, vector, limit, this.config.MEMORY_MIN_SIMILARITY],
+    );
+    return fuse(q.limit, lexical, rows.map((r) => r.id));
   }
 }
 

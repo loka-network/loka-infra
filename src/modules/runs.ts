@@ -137,7 +137,7 @@ export class Runs {
     } else {
       material = sources.map((s) => ({ label: 'Source selected by the user', text: s.content }));
     }
-    const output = await this.model.generate({ role: ROLES[step], instruction: run.instruction, material });
+    const output = await this.model.generate({ app: run.app, role: ROLES[step], instruction: run.instruction, material });
 
     if (step !== 'merge') {
       await this.db.query('insert into run_steps (run_id, step, output) values ($1,$2,$3) on conflict do nothing', [runId, step, output]);

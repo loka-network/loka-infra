@@ -42,7 +42,7 @@ flowchart TB
     disp["Job dispatcher<br/>leases and retries"]
     dag["Parallel steps<br/>in-process or Hatchet"]
     ext["Memory extraction"]
-    idx["Memory index<br/>keywords or Mem0"]
+    idx["Memory index<br/>BM25, hybrid or Mem0"]
   end
 
   model["AI model service"]
@@ -223,7 +223,7 @@ LAN and cloud are meant to run the same code. Each run is scheduled by one side 
 |---|---|---|
 | Data | Postgres | Source of truth |
 | Ontology and access | Built here | The core that connects the products |
-| Memory search | Keywords, or Mem0 with pgvector | Proposes ids only; can be rebuilt |
+| Memory search | [BM25, native pgvector hybrid, or Mem0](memory.md) | Proposes ids only; can be rebuilt |
 | Parallel work | In-process, or Hatchet | Both run the same step code |
 | Live document editing | Planned: Yjs and Hocuspocus | Not started |
 | Change notices and partner tasks | Nostr | Tested with a local relay; see [Nostr](nostr.md) |

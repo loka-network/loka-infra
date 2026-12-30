@@ -6,6 +6,8 @@ The shared layer that lets LokaChat, LokaWord and future apps use the same proje
 
 The [ontology guide](docs/ontology.md) covers the shared entity schema, relation constraints and release checks. The compiled schema ships with the API.
 
+[Memory search and LiteLLM](docs/memory.md) covers hybrid retrieval, the optional gateway and vector backfill.
+
 ## Quick start
 
 Requires Node.js 22.12 or later. Docker is not needed.
@@ -68,7 +70,7 @@ flowchart TB
     disp["Job dispatcher<br/>leases and retries"]
     dag["Parallel steps<br/>in-process or Hatchet"]
     ext["Memory extraction"]
-    idx["Memory index<br/>keywords or Mem0"]
+    idx["Memory index<br/>BM25, hybrid or Mem0"]
   end
 
   model["AI model service"]

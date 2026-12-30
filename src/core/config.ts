@@ -26,11 +26,12 @@ const Env = z
     /** Comma-separated public keys that may send tasks to our agent. */
     NOSTR_PARTNERS: list(z.string().regex(HEX64, 'Each key must be 64 lowercase hex characters')),
     DAILY_PARTNER_TASK_LIMIT: z.coerce.number().int().min(0).default(100),
-    MEMORY_INDEX: z.enum(['postgres', 'mem0']).default('postgres'),
-    MODEL_PROVIDER: z.enum(['stub', 'openai-compatible']).default('stub'),
+    MEMORY_INDEX: z.enum(['postgres', 'mem0', 'pgvector']).default('postgres'),
+    MODEL_PROVIDER: z.enum(['stub', 'openai-compatible', 'litellm']).default('stub'),
     MODEL_BASE_URL: opt(z.url()),
     MODEL_API_KEY: opt(z.string()),
     MODEL_NAME: opt(z.string()),
+    MEMORY_MIN_SIMILARITY: z.coerce.number().min(0).max(1).default(0.3),
     EMBEDDING_MODEL: opt(z.string()),
     EMBEDDING_DIMS: opt(z.coerce.number().int().positive()),
   })
@@ -39,7 +40,9 @@ const Env = z
       for (const k of keys) if (e[k] === undefined) ctx.addIssue({ code: 'custom', path: [k], message: `Required by ${why}` });
     };
     if (e.NOSTR_RELAYS.length) need(['NOSTR_SECRET_KEY'], 'NOSTR_RELAYS');
-    if (e.MODEL_PROVIDER === 'openai-compatible') need(['MODEL_BASE_URL', 'MODEL_API_KEY', 'MODEL_NAME'], 'openai-compatible models');
+    if (e.MODEL_PROVIDER !== 'stub') need(['MODEL_BASE_URL', 'MODEL_API_KEY', 'MODEL_NAME'], 'openai-compatible models');
+    if (e.MEMORY_INDEX === 'pgvector')
+      need(['MODEL_BASE_URL', 'MODEL_API_KEY', 'EMBEDDING_MODEL', 'EMBEDDING_DIMS'], 'pgvector');
     if (e.MEMORY_INDEX === 'mem0')
       need(['MODEL_BASE_URL', 'MODEL_API_KEY', 'MODEL_NAME', 'EMBEDDING_MODEL', 'EMBEDDING_DIMS'], 'Mem0');
     if (e.NODE_ENV === 'production' && e.MODEL_PROVIDER === 'stub')
