@@ -1,0 +1,29 @@
+{
+  "agents": [
+    { "id": "analyst", "role": "collect the requirements", "tools": ["selected-sources"] },
+    { "id": "researcher", "role": "summarize the background", "tools": ["project-memory"] },
+    { "id": "writer", "role": "write a first draft", "tools": ["selected-sources"] },
+    { "id": "editor", "role": "merge everything into one complete document", "tools": [] },
+    { "id": "reviewer", "role": "check the draft against the supplied requirements and return a revised document", "tools": [] }
+  ],
+  "workflows": [
+    {
+      "id": "draft-document", "version": 1, "output": "merge",
+      "steps": [
+        { "id": "requirements", "agent": "analyst", "tools": ["selected-sources"] },
+        { "id": "research", "agent": "researcher", "tools": ["project-memory"] },
+        { "id": "draft", "agent": "writer", "tools": ["selected-sources"] },
+        { "id": "merge", "agent": "editor", "dependsOn": ["requirements", "research", "draft"] }
+      ]
+    },
+    {
+      "id": "reviewed-document", "version": 1, "output": "review",
+      "steps": [
+        { "id": "review", "agent": "reviewer", "dependsOn": ["requirements", "draft"] },
+        { "id": "draft", "agent": "writer", "dependsOn": ["requirements", "research"] },
+        { "id": "research", "agent": "researcher", "tools": ["project-memory"] },
+        { "id": "requirements", "agent": "analyst", "tools": ["selected-sources"] }
+      ]
+    }
+  ]
+}

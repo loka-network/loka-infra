@@ -1,3 +1,4 @@
+import { identifier } from '../runtime/agents.ts';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -62,6 +63,7 @@ const Body = {
   device: z.strictObject({ pubkey: z.string().regex(/^[0-9a-f]{64}$/, 'Must be 64 lowercase hex characters'), label: z.string().trim().min(1).max(100) }),
   erase: z.strictObject({ confirm: z.literal('ERASE') }),
   run: z.strictObject({
+    workflowId: identifier.optional(),
     documentId: id,
     sourceIds: z.array(id).min(1).max(100),
     instruction: z.string().trim().min(1).max(5000),
@@ -204,6 +206,10 @@ export function createApp(s: Services, jwtSecret: string, opsToken?: string) {
     return m ? c.json(m, 201) : c.body(null, 204);
   });
 
+  w.get('/workflows', async (c) => {
+    await s.access.requireMember(c.var.actor, ws(c));
+    return c.json({ items: s.runs.workflows.list().map(({ id, version, output, steps }) => ({ id, version, output, steps })) });
+  });
   w.post('/runs', async (c) => c.json(await s.runs.start(c.var.actor, ws(c), await body(c, Body.run)), 202));
   w.get('/runs/:id', async (c) => c.json(await s.runs.get(c.var.actor, ws(c), param(c.req.param('id')))));
   w.post('/suggestions/:id/decide', async (c) => {

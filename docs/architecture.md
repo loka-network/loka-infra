@@ -224,7 +224,7 @@ LAN and cloud are meant to run the same code. Each run is scheduled by one side 
 | Data | Postgres | Source of truth |
 | Ontology and access | Built here | The core that connects the products |
 | Memory search | [BM25, native pgvector hybrid, or Mem0](memory.md) | Proposes ids only; can be rebuilt |
-| Parallel work | In-process, or Hatchet | Both run the same step code |
+| Parallel work | In-process, or Hatchet | Both compile the same [versioned workflow definitions](workflows.md) |
 | Live document editing | Planned: Yjs and Hocuspocus | Not started |
 | Change notices and partner tasks | Nostr | Tested with a local relay; see [Nostr](nostr.md) |
 
@@ -245,7 +245,7 @@ One repository and one package, running as two processes: API and worker. Splitt
 | A memory is deleted while being indexed | Work on one memory is serialized, and search results are checked against `memories` |
 | A relay is slow or down | Sending has its own queue lane, so other work continues. Each event is retried for about 15 minutes |
 | A partner task arrives several times | One row per partner and task id, so it runs once |
-| Too much work | Workers claim only what they can start. Daily limits apply per user. With Hatchet, each user runs at most 2 at once |
+| Too much work | Workers claim only what they can start. Daily limits apply per user. With Hatchet, each user runs at most 2 at once per workflow |
 
 **The guarantee is one result, not one model call.** If a worker crashes after the model answers but before the result is saved, that step calls the model again and costs extra.
 

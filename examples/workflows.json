@@ -1,0 +1,15 @@
+{
+  "agents": [
+    { "id": "brief-writer", "role": "Write a short project brief with decisions and open questions.", "tools": ["selected-sources", "project-memory"] }
+  ],
+  "workflows": [
+    {
+      "id": "project-brief",
+      "version": 1,
+      "output": "brief",
+      "steps": [
+        { "id": "brief", "agent": "brief-writer", "tools": ["selected-sources", "project-memory"] }
+      ]
+    }
+  ]
+}

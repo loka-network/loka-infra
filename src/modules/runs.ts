@@ -3,26 +3,20 @@ import { AppError, notFound } from '../core/errors.ts';
 import { levelAtMost, type Actor, type App, type Level } from '../core/types.ts';
 import { tx, type Db } from '../db/db.ts';
 import { enqueue } from '../db/outbox.ts';
-import type { Model } from '../runtime/model.ts';
+import { DEFAULT_WORKFLOW, type Workflows } from '../runtime/workflows.ts';
 import type { Access } from './access.ts';
 import type { Entities, PatchResult } from './entities.ts';
 import type { Memories } from './memories.ts';
 import type { Sources } from './sources.ts';
 import { consume, type Limits } from './usage.ts';
 
-/** These steps are independent and run in parallel. Merge starts when all of them are done. */
-export const PARALLEL_STEPS = ['requirements', 'research', 'draft'] as const;
-export type Step = (typeof PARALLEL_STEPS)[number] | 'merge';
-
-const ROLES: Record<Step, string> = {
-  requirements: 'collect the requirements',
-  research: 'summarize the background',
-  draft: 'write a first draft',
-  merge: 'merge everything into one complete document',
-};
+export type Step = string;
 
 export interface Run {
   id: string;
+  workflowId: string;
+  workflowVersion: number;
+  workflowDigest: string | null;
   workspaceId: string;
   projectId: string;
   documentId: string;
@@ -37,6 +31,9 @@ export interface Run {
 }
 const map = (r: any): Run => ({
   id: r.id,
+  workflowId: r.workflow_id,
+  workflowVersion: r.workflow_version,
+  workflowDigest: r.workflow_digest,
   workspaceId: r.workspace_id,
   projectId: r.project_id,
   documentId: r.document_id,
@@ -60,14 +57,14 @@ export class Runs {
     private entities: Entities,
     private sources: Sources,
     private memories: Memories,
-    private model: Model,
+    readonly workflows: Workflows,
     private limits: Limits,
   ) {}
 
   async start(
     actor: Actor,
     workspaceId: string,
-    r: { documentId: string; sourceIds: string[]; instruction: string; idempotencyKey: string },
+    r: { workflowId?: string; documentId: string; sourceIds: string[]; instruction: string; idempotencyKey: string },
   ): Promise<Run> {
     await this.access.requireMember(actor, workspaceId);
     const doc = await this.entities.load(workspaceId, r.documentId);
@@ -81,12 +78,16 @@ export class Runs {
     if (sources.some((s) => !levelAtMost(s.level, doc.level)))
       throw new AppError(409, 'level_too_low', 'The document level is lower than its sources, which would expose private content. Use a document with a higher level.');
 
-    const hash = createHash('sha256').update(JSON.stringify([actor.app, r.documentId, sourceIds, r.instruction])).digest('hex');
+    const plan = this.workflows.get(r.workflowId ?? DEFAULT_WORKFLOW);
+    // Preserve pre-migration request hashes for the default workflow.
+    const key = [actor.app, r.documentId, sourceIds, r.instruction];
+    if (plan.id !== DEFAULT_WORKFLOW) key.push(plan.id);
+    const hash = createHash('sha256').update(JSON.stringify(key)).digest('hex');
     return tx(this.db, async (c) => {
       const { rows } = await c.query(
-        `insert into runs (workspace_id, project_id, document_id, user_id, app, instruction, source_ids, base_version, level, idempotency_key, request_hash)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) on conflict (workspace_id, user_id, idempotency_key) do nothing returning *`,
-        [workspaceId, doc.projectId, doc.id, actor.userId, actor.app, r.instruction, sourceIds, doc.version, doc.level, r.idempotencyKey, hash],
+        `insert into runs (workspace_id, project_id, document_id, user_id, app, instruction, source_ids, base_version, level, idempotency_key, request_hash, workflow_id, workflow_version, workflow_digest)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) on conflict (workspace_id, user_id, idempotency_key) do nothing returning *`,
+        [workspaceId, doc.projectId, doc.id, actor.userId, actor.app, r.instruction, sourceIds, doc.version, doc.level, r.idempotencyKey, hash, plan.id, plan.version, plan.digest],
       );
       if (rows[0]) {
         await consume(c, this.limits, actor.userId, 'run');
@@ -110,10 +111,14 @@ export class Runs {
   }
 
   /** Runs one step. Safe to repeat: finished steps return at once and only one result is ever kept. */
-  async executeStep(runId: string, step: Step): Promise<void> {
+  async executeStep(runId: string, step: Step, expectedDigest?: string): Promise<void> {
     const run = await this.load(runId);
     if (run.status === 'succeeded') return;
     if (run.status === 'failed') throw new AppError(409, 'run_failed', 'The run has failed');
+    const plan = this.workflows.get(run.workflowId, run.workflowDigest);
+    if (expectedDigest && plan.digest !== expectedDigest) throw new AppError(409, 'workflow_changed', 'Unexpected workflow');
+    const node = plan.steps.find((s) => s.id === step);
+    if (!node) throw new AppError(400, 'unknown_step', 'Step is not part of this workflow');
     const done = await this.outputs(runId);
     if (done.has(step)) return;
     await this.db.query("update runs set status = 'running' where id = $1 and status = 'queued'", [runId]);
@@ -123,26 +128,30 @@ export class Runs {
     const sources = await this.sources.load(run.workspaceId, run.sourceIds);
     await this.access.authorize(agent, 'read', 'ai.draft', sources);
 
-    let material: { label: string; text: string }[];
-    if (step === 'merge') {
-      material = PARALLEL_STEPS.map((s) => {
-        const text = done.get(s);
-        if (text === undefined) throw new Error(`Step ${s} is not finished yet`);
-        return { label: ROLES[s], text };
-      });
-    } else if (step === 'research') {
-      const project = await this.entities.loadProject(run.workspaceId, run.projectId);
-      const found = await this.memories.search(agent, project, run.instruction, 10, 'ai.draft');
-      material = found.filter((m) => levelAtMost(m.level, run.level)).map((m) => ({ label: 'Project memory', text: m.content }));
-    } else {
-      material = sources.map((s) => ({ label: 'Source selected by the user', text: s.content }));
-    }
-    const output = await this.model.generate({ app: run.app, role: ROLES[step], instruction: run.instruction, material });
+    const parents = node.dependsOn.map((id) => {
+      const text = done.get(id);
+      if (text === undefined) throw new Error('Dependency has not finished: ' + id);
+      const parent = plan.steps.find((s) => s.id === id)!;
+      return { label: this.workflows.runtime.get(parent.agent).role, text };
+    });
+    const output = await this.workflows.runtime.execute(node.agent, {
+      app: run.app, instruction: run.instruction, parents, tools: node.tools,
+      context: {
+        sources: async () => sources.map((s) => ({ label: 'Source selected by the user', text: s.content })),
+        memories: async () => {
+          const project = await this.entities.loadProject(run.workspaceId, run.projectId);
+          const found = await this.memories.search(agent, project, run.instruction, 10, 'ai.draft');
+          return found.filter((m) => levelAtMost(m.level, run.level)).map((m) => ({ label: 'Project memory', text: m.content }));
+        },
+      },
+    });
 
-    if (step !== 'merge') {
+    if (step !== plan.output) {
       await this.db.query('insert into run_steps (run_id, step, output) values ($1,$2,$3) on conflict do nothing', [runId, step, output]);
       return;
     }
+    // Recheck the sources after the last model call, including single-step plans.
+    await this.access.authorize(agent, 'read', 'ai.draft', await this.sources.load(run.workspaceId, run.sourceIds));
     await tx(this.db, async (c) => {
       const { rows } = await c.query('select status from runs where id = $1 for update', [runId]);
       if (rows[0]?.status !== 'running') return;

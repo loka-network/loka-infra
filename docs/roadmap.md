@@ -20,8 +20,8 @@ Remaining:
 - [ ] Connect the real accounts and screens of LokaChat and LokaWord
 - [ ] Check output quality with a real AI model
 - [ ] Deploy a Nostr relay and test with it (tests use a local relay built on a separate library)
-- [ ] Choose the shared ontology engine, then add entity and relation extraction by AI
-- [ ] Run on Hatchet (the code is written and type checked, but has never been executed)
+- [ ] Add entity and relation extraction by AI
+- [ ] Validate production Hatchet deployment and capacity
 - [ ] Try the Docker Compose file (never executed)
 
 ## Required before launch
@@ -35,14 +35,21 @@ Remaining:
 - [ ] Row-level security in Postgres as a second line of defense
 - [ ] Load test with realistic traffic
 
-## Phase 2
+## Phase 2 and 3 infrastructure
+
+- [x] Compile the shared ontology and validate entity and relation writes
+- [x] Integrate hybrid memory retrieval and LiteLLM
+- [x] Register agents, scoped tools and versioned DAGs
+- [x] Run built-in workflows on an embedded Hatchet engine
+
+## Future client capabilities
 
 - Mobile app that holds the user's keys
 - End-to-end encrypted private space
 - Live document editing with Yjs
 - LAN nodes that keep working offline
 
-## Phase 3
+## Future services
 
 - Paid agent services for external customers
 - Private deployment for companies

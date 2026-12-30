@@ -1,5 +1,5 @@
 import { AppError } from '../core/errors.ts';
-import { isPermanent, PARALLEL_STEPS, type Runs } from '../modules/runs.ts';
+import { isPermanent, type Runs } from '../modules/runs.ts';
 
 export interface TaskRunner {
   /** Called at least once per run, so repeating it must be safe. */
@@ -13,11 +13,15 @@ export class InlineRunner implements TaskRunner {
 
   async launch(runId: string) {
     try {
-      // allSettled: let every step stop before retrying, so two attempts never overlap
-      const results = await Promise.allSettled(PARALLEL_STEPS.map((s) => this.runs.executeStep(runId, s)));
-      const failed = results.filter((r) => r.status === 'rejected').map((r) => r.reason);
-      if (failed.length) throw failed.find(isPermanent) ?? failed[0];
-      await this.runs.executeStep(runId, 'merge');
+      const run = await this.runs.load(runId);
+      if (run.status === 'succeeded' || run.status === 'failed') return;
+      const plan = this.runs.workflows.get(run.workflowId, run.workflowDigest);
+      for (const layer of plan.layers) {
+        // Settle siblings before retrying to avoid overlapping attempts.
+        const results = await Promise.allSettled(layer.map((s) => this.runs.executeStep(runId, s.id, plan.digest)));
+        const failed = results.filter((r) => r.status === 'rejected').map((r) => r.reason);
+        if (failed.length) throw failed.find(isPermanent) ?? failed[0];
+      }
     } catch (e) {
       if (!(e instanceof AppError)) throw e;
       await this.runs.fail(runId, e.code);

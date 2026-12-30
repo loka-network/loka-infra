@@ -12,6 +12,7 @@ const Env = z
     DATABASE_URL: z.string().min(1),
     PORT: z.coerce.number().int().default(8787),
     AUTH_JWT_SECRET: z.string().min(32, 'AUTH_JWT_SECRET must be at least 32 characters'),
+    WORKFLOW_FILE: opt(z.string()),
     TASK_RUNNER: z.enum(['inline', 'hatchet']).default('inline'),
     /** How long a worker may be silent before another worker takes over its jobs. */
     WORKER_LEASE_MS: z.coerce.number().int().min(1000).default(30_000),

@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+import { Workflows } from './runtime/workflows.ts';
 import type { Config } from './core/config.ts';
 import type { Db } from './db/db.ts';
 import { Dispatcher, type DispatcherOptions } from './db/outbox.ts';
@@ -19,13 +21,13 @@ import { Relays } from './nostr/relays.ts';
 import { createModel, type Model } from './runtime/model.ts';
 import { InlineRunner, type TaskRunner } from './runtime/runner.ts';
 
-export function createServices(db: Db, o: { index: MemoryIndex; model: Model; limits?: Partial<Limits>; nostr?: NostrIdentity }) {
+export function createServices(db: Db, o: { workflows?: Workflows; index: MemoryIndex; model: Model; limits?: Partial<Limits>; nostr?: NostrIdentity }) {
   const access = new Access(db);
   const sources = new Sources(db, access);
   const entities = new Entities(db, access, sources);
   const memories = new Memories(db, access, sources, o.index);
   const limits = { run: 50, extraction: 200, partner_task: 100, ...o.limits };
-  const runs = new Runs(db, access, entities, sources, memories, o.model, limits);
+  const runs = new Runs(db, access, entities, sources, memories, o.workflows ?? new Workflows(o.model), limits);
   const candidates = new Candidates(db, access, sources, memories, o.model, limits);
   const devices = new Devices(db, access, o.nostr);
   const partnerTasks = new PartnerTasks(db, o.model, limits, o.nostr);
@@ -42,10 +44,12 @@ export function nostrFromConfig(c: Config): NostrIdentity | undefined {
 }
 
 export async function servicesFromConfig(c: Config, db: Db): Promise<Services> {
+  const model = createModel(c);
+  const workflows = new Workflows(model, c.WORKFLOW_FILE ? JSON.parse(await readFile(c.WORKFLOW_FILE, 'utf8')) : {});
   if (c.MEMORY_INDEX === 'pgvector') await db.query('select memory_id, embedding::vector from memory_vectors limit 0');
   const index = c.MEMORY_INDEX === 'mem0' ? await createMem0Index(c)
     : c.MEMORY_INDEX === 'pgvector' ? new VectorIndex(db, c) : new PostgresIndex(db);
-  return createServices(db, { index, model: createModel(c), limits: { run: c.DAILY_RUN_LIMIT, extraction: c.DAILY_EXTRACTION_LIMIT, partner_task: c.DAILY_PARTNER_TASK_LIMIT }, nostr: nostrFromConfig(c) });
+  return createServices(db, { index, model, workflows, limits: { run: c.DAILY_RUN_LIMIT, extraction: c.DAILY_EXTRACTION_LIMIT, partner_task: c.DAILY_PARTNER_TASK_LIMIT }, nostr: nostrFromConfig(c) });
 }
 
 export async function runnerFromConfig(c: Config, s: Services): Promise<TaskRunner> {

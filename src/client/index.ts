@@ -1,3 +1,4 @@
+import type { Workflow } from '../runtime/workflows.ts';
 import type { EntityType } from '../core/ontology.ts';
 import type { Action, App, Grant, Level, Purpose } from '../core/types.ts';
 import type { Candidate } from '../modules/candidates.ts';
@@ -65,7 +66,8 @@ export class LokaClient {
       decideCandidate: (id: string, choice: 'accept' | 'reject', content?: string) => at<Json<Memory> | undefined>('POST', `/memory-candidates/${id}/decide`, { choice, content }),
       searchMemories: (projectId: string, query: string, limit?: number) => at<Items<Memory>>('POST', '/memories/search', { projectId, query, limit }),
       forget: (id: string) => at<void>('DELETE', `/memories/${id}`),
-      startRun: (r: { documentId: string; sourceIds: string[]; instruction: string; idempotencyKey: string }) => at<Run>('POST', '/runs', r),
+      listWorkflows: () => at<Items<Workflow>>('GET', '/workflows'),
+      startRun: (r: { workflowId?: string; documentId: string; sourceIds: string[]; instruction: string; idempotencyKey: string }) => at<Run>('POST', '/runs', r),
       getRun: (id: string) => at<Run & { finishedSteps: Step[]; suggestion: Suggestion | null }>('GET', `/runs/${id}`),
       decide: (suggestionId: string, choice: 'accept' | 'reject') => at<Json<Entity> | undefined>('POST', `/suggestions/${suggestionId}/decide`, { choice }),
     };

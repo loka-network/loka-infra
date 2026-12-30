@@ -8,6 +8,8 @@ The [ontology guide](docs/ontology.md) covers the shared entity schema, relation
 
 [Memory search and LiteLLM](docs/memory.md) covers hybrid retrieval, the optional gateway and vector backfill.
 
+[Agent runtime and workflows](docs/workflows.md) covers the tool registry, workflow discovery, custom JSON graphs and Hatchet integration tests.
+
 ## Quick start
 
 Requires Node.js 22.12 or later. Docker is not needed.
