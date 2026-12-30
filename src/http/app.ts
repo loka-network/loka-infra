@@ -1,3 +1,4 @@
+import { twinBridge } from './twin.ts';
 import { identifier } from '../runtime/agents.ts';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { Hono } from 'hono';
@@ -87,6 +88,8 @@ export function createApp(s: Services, jwtSecret: string, opsToken?: string) {
     return c.json({ error: { code: 'internal', message: 'Internal server error' } }, 500);
   });
   app.notFound((c) => c.json({ error: { code: 'not_found', message: 'No such endpoint' } }, 404));
+
+  if (s.twin?.TWIN_GATEWAY_URL) app.route('/bridge', twinBridge(s.twin, sameSecret));
 
   app.get('/healthz', async (c) => {
     await s.db.query('select 1');

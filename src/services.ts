@@ -21,7 +21,7 @@ import { Relays } from './nostr/relays.ts';
 import { createModel, type Model } from './runtime/model.ts';
 import { InlineRunner, type TaskRunner } from './runtime/runner.ts';
 
-export function createServices(db: Db, o: { workflows?: Workflows; index: MemoryIndex; model: Model; limits?: Partial<Limits>; nostr?: NostrIdentity }) {
+export function createServices(db: Db, o: { twin?: Pick<Config, 'TWIN_GATEWAY_URL' | 'TWIN_CHAT_KEY' | 'TWIN_WORLD_KEY'>; workflows?: Workflows; index: MemoryIndex; model: Model; limits?: Partial<Limits>; nostr?: NostrIdentity }) {
   const access = new Access(db);
   const sources = new Sources(db, access);
   const entities = new Entities(db, access, sources);
@@ -33,7 +33,7 @@ export function createServices(db: Db, o: { workflows?: Workflows; index: Memory
   const partnerTasks = new PartnerTasks(db, o.model, limits, o.nostr);
   const account = new Account(db, memories);
   const maintenance = new Maintenance(db, memories);
-  return { db, access, sources, entities, memories, candidates, runs, account, maintenance, devices, partnerTasks, nostr: o.nostr, closeIndex: () => o.index.close() };
+  return { twin: o.twin, db, access, sources, entities, memories, candidates, runs, account, maintenance, devices, partnerTasks, nostr: o.nostr, closeIndex: () => o.index.close() };
 }
 export type Services = ReturnType<typeof createServices>;
 
@@ -49,7 +49,7 @@ export async function servicesFromConfig(c: Config, db: Db): Promise<Services> {
   if (c.MEMORY_INDEX === 'pgvector') await db.query('select memory_id, embedding::vector from memory_vectors limit 0');
   const index = c.MEMORY_INDEX === 'mem0' ? await createMem0Index(c)
     : c.MEMORY_INDEX === 'pgvector' ? new VectorIndex(db, c) : new PostgresIndex(db);
-  return createServices(db, { index, model, workflows, limits: { run: c.DAILY_RUN_LIMIT, extraction: c.DAILY_EXTRACTION_LIMIT, partner_task: c.DAILY_PARTNER_TASK_LIMIT }, nostr: nostrFromConfig(c) });
+  return createServices(db, { twin: { TWIN_GATEWAY_URL: c.TWIN_GATEWAY_URL, TWIN_CHAT_KEY: c.TWIN_CHAT_KEY, TWIN_WORLD_KEY: c.TWIN_WORLD_KEY }, index, model, workflows, limits: { run: c.DAILY_RUN_LIMIT, extraction: c.DAILY_EXTRACTION_LIMIT, partner_task: c.DAILY_PARTNER_TASK_LIMIT }, nostr: nostrFromConfig(c) });
 }
 
 export async function runnerFromConfig(c: Config, s: Services): Promise<TaskRunner> {

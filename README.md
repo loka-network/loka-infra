@@ -138,3 +138,30 @@ More diagrams (run sequence, access decision, data model, deployment) are in [Ar
 | `npm run announce -- "<name>" "<about>"` | Publish a public listing of our agent to the configured relays |
 | `npm run start:api` | Start the API only |
 | `npm run start:worker` | Start a worker; run as many as you need |
+
+## Twin integration for LokaChat and LokaWorld
+
+Leave all three settings unset to disable the bridge. To enable it, set
+`TWIN_GATEWAY_URL` to the trusted Twin API prefix (for example,
+`https://chat.loka.global/api/twin`). This endpoint must authenticate requests
+and route directly to Twin. Never point it back at the bridge.
+Generate two distinct secrets with separate runs of `openssl rand -hex 32`.
+Share `TWIN_CHAT_KEY` only with the Chat proxy and `TWIN_WORLD_KEY` only
+with the World backend. Restrict bridge access to those services and redact
+Authorization and X-Loka-Bridge-Key in logs.
+
+| Tool | Route under /bridge | Bearer identity |
+| --- | --- | --- |
+| list-grants | GET /v1/scout/oauth-apps/grants | Chat owner |
+| revoke-grant | DELETE /v1/scout/oauth-apps/grants/:id | Chat owner |
+| twin-context | POST /v1/open/twin/context | World OAuth delegate |
+| simulation-report | POST /v1/open/twin/events | World OAuth delegate |
+
+These tools use a separate registry unavailable to document agents.
+Twin checks ownership, scopes and revocation. OAuth approval and token
+exchange stay on the existing Twin routes. The bridge does not retry writes.
+
+Enable the bridge first, then opt in each client. With a test account, link
+World, confirm the grant in Chat, request a summary and submit a report.
+Revoke in Chat and verify that another summary request fails. To roll back,
+restore direct routing in both clients before removing the bridge settings.

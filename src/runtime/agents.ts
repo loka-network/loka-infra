@@ -18,17 +18,17 @@ export interface ToolContext {
 type Tool = (context: ToolContext) => Promise<Material[]>;
 
 /** Only trusted server code can install handlers. Tools receive scoped readers, never a DB pool. */
-export class ToolRegistry {
-  private handlers = new Map<string, Tool>();
+export class ToolRegistry<Handler extends (...args: never[]) => Promise<unknown> = Tool> {
+  private handlers = new Map<string, Handler>();
 
-  register(name: string, handler: Tool) {
+  register(name: string, handler: Handler) {
     identifier.parse(name);
     if (this.handlers.has(name)) throw new Error('Duplicate tool: ' + name);
     this.handlers.set(name, handler);
     return this;
   }
 
-  resolve(name: string): Tool {
+  resolve(name: string): Handler {
     const tool = this.handlers.get(name);
     if (!tool) throw new AppError(400, 'unknown_tool', 'Unknown tool: ' + name);
     return tool;

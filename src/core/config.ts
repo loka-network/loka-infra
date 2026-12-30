@@ -12,6 +12,13 @@ const Env = z
     DATABASE_URL: z.string().min(1),
     PORT: z.coerce.number().int().default(8787),
     AUTH_JWT_SECRET: z.string().min(32, 'AUTH_JWT_SECRET must be at least 32 characters'),
+    TWIN_GATEWAY_URL: opt(z.url().refine((v) => {
+      const u = new URL(v);
+      return !u.username && !u.password && !u.search && !u.hash &&
+        (u.protocol === 'https:' || (u.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(u.hostname)));
+    })),
+    TWIN_CHAT_KEY: opt(z.string().min(32)),
+    TWIN_WORLD_KEY: opt(z.string().min(32)),
     WORKFLOW_FILE: opt(z.string()),
     TASK_RUNNER: z.enum(['inline', 'hatchet']).default('inline'),
     /** How long a worker may be silent before another worker takes over its jobs. */
@@ -40,6 +47,10 @@ const Env = z
     const need = (keys: (keyof typeof e)[], why: string) => {
       for (const k of keys) if (e[k] === undefined) ctx.addIssue({ code: 'custom', path: [k], message: `Required by ${why}` });
     };
+    if (e.TWIN_GATEWAY_URL) {
+      need(['TWIN_CHAT_KEY', 'TWIN_WORLD_KEY'], 'Twin bridge');
+      if (e.TWIN_CHAT_KEY === e.TWIN_WORLD_KEY) ctx.addIssue({ code: 'custom', message: 'Use separate Twin keys' });
+    }
     if (e.NOSTR_RELAYS.length) need(['NOSTR_SECRET_KEY'], 'NOSTR_RELAYS');
     if (e.MODEL_PROVIDER !== 'stub') need(['MODEL_BASE_URL', 'MODEL_API_KEY', 'MODEL_NAME'], 'openai-compatible models');
     if (e.MEMORY_INDEX === 'pgvector')
