@@ -1,0 +1,36 @@
+version: '1.0.0'
+entities:
+  - type: entity
+    abstract: true
+  - type: project_item
+    abstract: true
+    subtype_of: entity
+  - type: person
+    subtype_of: project_item
+    properties:
+      - {name: name, type: string, required: true}
+      - {name: note, type: string, maxLength: 2000}
+  - type: project
+    subtype_of: entity
+    properties:
+      - {name: name, type: string, required: true}
+      - {name: goal, type: string, maxLength: 2000}
+      - {name: budget, type: string}
+      - {name: dueDate, type: date}
+      - {name: status, type: string, enum: [active, done, archived]}
+  - type: document
+    subtype_of: project_item
+    properties:
+      - {name: title, type: string, required: true}
+      - {name: content, type: string, maxLength: 500000, raw: true, default: ''}
+  - type: task
+    subtype_of: project_item
+    properties:
+      - {name: title, type: string, required: true}
+      - {name: status, type: string, enum: [todo, doing, done], default: todo}
+      - {name: dueDate, type: date}
+relations:
+  - {name: belongs_to, from: project_item, to: project, cardinality: many_to_one}
+  - {name: mentions, from: entity, to: entity, cardinality: many_to_many}
+  - {name: assigned_to, from: task, to: person, cardinality: many_to_one}
+  - {name: derived_from, from: document, to: document, cardinality: many_to_many}

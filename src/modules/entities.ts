@@ -1,6 +1,6 @@
 import type { PoolClient } from 'pg';
 import { AppError, notFound } from '../core/errors.ts';
-import { ENTITY_SCHEMAS, parsePatch, type EntityType } from '../core/ontology.ts';
+import { ENTITY_SCHEMAS, parsePatch, relationLimits, type EntityType } from '../core/ontology.ts';
 import type { Actor, App, Level } from '../core/types.ts';
 import { tx, type Db } from '../db/db.ts';
 import { decodeCursor, slicePage, type Page, type PageRequest } from '../db/page.ts';
@@ -165,10 +165,27 @@ export class Entities {
     const [from, to] = [await this.load(workspaceId, fromId), await this.load(workspaceId, toId)];
     await this.access.authorize(actor, 'write', 'view', [from]);
     await this.access.authorize(actor, 'read', 'view', [to]);
-    await this.db.query(
-      'insert into relations (workspace_id, from_id, type, to_id, created_by) values ($1,$2,$3,$4,$5) on conflict do nothing',
-      [workspaceId, fromId, type, toId, actor.userId],
-    );
+    const { singleTarget, singleSource } = relationLimits(type, from.type, to.type);
+    if (type === 'belongs_to' && from.projectId !== to.id) {
+      throw new AppError(400, 'project_mismatch', 'Membership must match the entity project');
+    }
+    await tx(this.db, async (c) => {
+      if (singleTarget || singleSource) {
+        // Serialize competing inserts even when no edge exists yet. Lock in stable order.
+        const ids = [...(singleTarget ? [from.id] : []), ...(singleSource ? [to.id] : [])];
+        await c.query('select id from entities where id = any($1::uuid[]) order by id for update', [ids]);
+        const conflict = await c.query(
+          `select 1 from relations where workspace_id = $1 and type = $2
+           and (($5 and from_id = $3 and to_id <> $4) or ($6 and to_id = $4 and from_id <> $3)) limit 1`,
+          [workspaceId, type, from.id, to.id, singleTarget, singleSource],
+        );
+        if (conflict.rowCount) throw new AppError(409, 'relation_cardinality', 'Relation limit exceeded');
+      }
+      await c.query(
+        'insert into relations (workspace_id, from_id, type, to_id, created_by) values ($1,$2,$3,$4,$5) on conflict do nothing',
+        [workspaceId, from.id, type, to.id, actor.userId],
+      );
+    });
   }
 
   /** Returns only relations whose both ends are readable, so hidden entities stay hidden. */

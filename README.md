@@ -4,6 +4,8 @@ The shared layer that lets LokaChat, LokaWord and future apps use the same proje
 
 > **Status: phase 1, backend complete enough to integrate, not production ready.** The full flow runs locally and is tested. The real products, a real AI model and a deployed Nostr relay are not connected yet. See the [roadmap](docs/roadmap.md).
 
+The [ontology guide](docs/ontology.md) covers the shared entity schema, relation constraints and release checks. The compiled schema ships with the API.
+
 ## Quick start
 
 Requires Node.js 22.12 or later. Docker is not needed.

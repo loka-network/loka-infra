@@ -172,7 +172,7 @@ erDiagram
 
 Five tables stand alone: `outbox` (jobs), `access_log` (audit), `usage_daily` (limits), `devices` (notice keys) and `partner_tasks` (work for partners). A project is an entity too.
 
-Entities are `person`, `project`, `document` and `task`, defined in `src/core/ontology.ts`. Memory is the fifth kind and has its own table because it needs search. Relations are `belongs_to`, `mentions`, `assigned_to` and `derived_from`.
+Entities are `person`, `project`, `document` and `task`, defined in [the versioned core ontology](../ontology/core.v1.yaml) and compiled for [runtime validation](ontology.md). Memory is the fifth kind and has its own table because it needs search. Relations are `belongs_to`, `mentions`, `assigned_to` and `derived_from`.
 
 The project is the unit of sharing: grants are given per project, and every source and memory belongs to one.
 

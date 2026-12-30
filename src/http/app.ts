@@ -4,7 +4,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { sign, verify } from 'hono/jwt';
 import { z } from 'zod';
 import { AppError } from '../core/errors.ts';
-import { ENTITY_TYPES, RELATION_TYPES } from '../core/ontology.ts';
+import { ENTITY_TYPES, ONTOLOGY_VERSION, RELATION_TYPES } from '../core/ontology.ts';
 import { ACTIONS, APPS, LEVELS, PURPOSES, type Actor, type App } from '../core/types.ts';
 import type { PatchResult } from '../modules/entities.ts';
 import type { Services } from '../services.ts';
@@ -88,7 +88,7 @@ export function createApp(s: Services, jwtSecret: string, opsToken?: string) {
 
   app.get('/healthz', async (c) => {
     await s.db.query('select 1');
-    return c.json({ ok: true });
+    return c.json({ ok: true, ontologyVersion: ONTOLOGY_VERSION });
   });
 
   app.get('/internal/stats', async (c) => {
