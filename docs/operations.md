@@ -44,6 +44,19 @@ not relevance.
 
 ## Accounting and admission
 
+```mermaid
+flowchart TD
+  A[Gateway request] --> B{Daily cap enabled?}
+  B -->|No| C[Call provider and account for usage]
+  B -->|Yes| D[Lock UTC daily ledger]
+  D --> E{Spend plus holds plus reservation within cap?}
+  E -->|No| F[Reject before provider call]
+  E -->|Yes| G[Reserve funds and call provider]
+  G --> H{Price settled?}
+  H -->|Yes| I[Replace hold with actual cost]
+  H -->|No| J[Keep hold against this UTC day]
+```
+
 The ledger covers gateway chat and embedding requests from Infra services,
 including Twin review, the gateway smoke command and live evaluations.
 Direct calls by other products and Mem0's internal traffic are outside this

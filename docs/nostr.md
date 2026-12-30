@@ -2,6 +2,8 @@
 
 **Status: implemented and tested against a local relay, including one that requires login. Not yet tested with a deployed relay.** It is off until `NOSTR_RELAYS` and `NOSTR_SECRET_KEY` are set.
 
+The settings above apply only to Infra. [LokaChat’s relay client](https://github.com/maoaixiao1314/lokachat-frontend/blob/d138ebd5188f9a917569a21ceb211b823230b584/src/nostr/nostrClient.ts) has independent publication paths. Review enabled relays and exposed room, sender and timing metadata separately before rollout.
+
 ## Scope
 
 Nostr carries messages between devices and organizations. It is not the internal database, job queue or ledger.
@@ -11,7 +13,7 @@ Nostr carries messages between devices and organizations. It is not the internal
 | Encrypted change notices | Text of chats, documents or memories from a workspace |
 | Tasks and results between organizations (encrypted) | Titles, summaries, embeddings |
 | A public listing of our agent | Credit, account or order data |
-| Asset statements approved for publication | Task heartbeats, internal state |
+| | Task heartbeats, internal state |
 
 There is no guarantee that every relay deletes an event, even after it expires. Publish as little as possible.
 
@@ -38,7 +40,7 @@ sequenceDiagram
 
 ## Message envelope
 
-All messages use the standard [NIP-59](https://github.com/nostr-protocol/nips/blob/master/59.md) gift wrap (kind 1059) with [NIP-44](https://github.com/nostr-protocol/nips/blob/master/44.md) encryption.
+Private messages use the standard [NIP-59](https://github.com/nostr-protocol/nips/blob/master/59.md) gift wrap (kind 1059) with [NIP-44](https://github.com/nostr-protocol/nips/blob/master/44.md) encryption.
 
 - Relays see the recipient's key, the size and a blurred time. The sender is hidden.
 - The inner event has kind 78 ([NIP-78](https://github.com/nostr-protocol/nips/blob/master/78.md)) and a `d` tag with the message type, for example `loka/change/1`. The number is the version.

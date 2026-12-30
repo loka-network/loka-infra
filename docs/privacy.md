@@ -37,7 +37,7 @@ A grant states the **project, source app, target app, purpose, highest level and
 | `ai.draft` | Using data to draft documents |
 | `ai.memory` | Letting AI propose memories from a source |
 
-- Grants must be created in the app that holds the data. LokaWord cannot give itself access to LokaChat.
+- Grants must be created in the app that holds the data. The document client cannot give itself access to LokaChat.
 - Users can revoke a grant from any app. It takes effect on the next read.
 - Revoking does not delete what was already generated.
 
@@ -68,16 +68,13 @@ Data cannot move between the exchange and the other apps **in either direction**
 
 ## What leaves through Nostr
 
-- Change notices contain ids, a version and whether the item was deleted. They never contain titles or text, and are sent only to devices whose user could open the item in that app at that moment.
-- Relays see the recipient's public key, the size, and when they received the message. They do not see the sender or the content.
-- Notices are not written to the access log, because nobody has read the item yet. Fetching it through the API is logged.
-- Partner tasks use only the text the partner sent. They cannot reach workspaces, documents or memories. The text is deleted from our database when the task ends.
+[Change notices](nostr.md) carry identifiers. Treat a notice as a hint and fetch current content through the authorized API. A queued recipient snapshot can become stale. Partner tasks can carry instructions, input and results inside encrypted envelopes. Relays can observe delivery timing and retain copies. Public agent listings require a separate publication step.
 
 ## Agent safety
 
-- Agents in this framework **have no tools**. They cannot browse, send messages or edit documents.
-- Material is separated from instructions, and the model is told to ignore instructions inside it. This lowers the risk of prompt injection but does not remove it, which is why the user confirms every result.
-- With an external model, content is sent to that provider. Check its retention and training policy before launch.
+Workspace document tools read selected sources and project memories. They cannot call the Twin registry. The optional Twin selector can read delegated summaries. Its reviewer sees a shortlist and cannot fetch more context. The bridge rechecks selected IDs against fresh context before returning them. A partner receives the payload of its assigned task.
+
+Provider calls can disclose authorized text to the configured inference service. Review provider retention and logging before enabling real traffic. Document approval, memory acceptance and delegated report storage have separate consent paths.
 
 ## Access log
 

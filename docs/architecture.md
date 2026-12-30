@@ -1,97 +1,34 @@
 # Architecture and concurrency
 
-## Overview
+## Runtime boundaries
 
-**Solid lines are implemented; dashed lines are planned.** The API for LokaChat and LokaWord is ready, but the products themselves are not connected yet. The [roadmap](roadmap.md) shows what is done and verified.
+Use the [system map](../README.md#architecture) to choose an entry point. The [Twin bridge](twin.md) calls Twin synchronously and leaves authorization there. The following pipeline applies to workspace jobs.
 
 ```mermaid
-flowchart TB
-  subgraph apps["Applications"]
-    direction LR
-    chat["LokaChat web"]
-    word["LokaWord web"]
-    mobile["Mobile app"]
-    exch["Cash flow exchange<br/>separate ledger and matching"]
-  end
-
-  subgraph api["API process"]
-    direction LR
-    auth["Token check"]
-    http["HTTP API"]
-  end
-
-  subgraph core["Core"]
-    policy{{"Access policy<br/>denies by default"}}
-    direction LR
-    onto["Ontology<br/>people, projects,<br/>documents, tasks"]
-    mem["Memories and<br/>candidates"]
-    src["Sources"]
-    runs["Runs and<br/>suggestions"]
-  end
-
-  subgraph data["Postgres"]
-    direction LR
-    facts[("Business data<br/>source of truth")]
-    audit[("Access log<br/>no content")]
-    outbox[("Outbox<br/>jobs to run")]
-    vec[("pgvector<br/>rebuildable index")]
-  end
-
-  subgraph work["Worker process, one or many"]
-    direction LR
-    disp["Job dispatcher<br/>leases and retries"]
-    dag["Parallel steps<br/>in-process or Hatchet"]
-    ext["Memory extraction"]
-    idx["Memory index<br/>BM25, hybrid or Mem0"]
-  end
-
-  model["AI model service"]
-
-  subgraph net["Nostr"]
-    direction LR
-    gw["Gateway in the worker<br/>encrypts, sends, receives"]
-    relay["Relay<br/>private, LAN or public"]
-    device["User's devices"]
-    partner["Partner organizations"]
-  end
-
-  chat --> auth
-  word --> auth
-  mobile -.-> auth
-  exch -. "approved results only" .-> auth
-  auth --> http --> policy
-  policy --> onto & mem & src & runs
-  policy --> audit
-  onto & mem & src & runs --> facts
-  mem & runs -- "same transaction" --> outbox
-  outbox --> disp
-  disp --> dag & ext & idx
-  dag & ext -- "checked again" --> policy
-  dag & ext --> model
-  idx --> vec
-  idx -- "embeddings" --> model
-  disp --> gw
-  gw -- "change notices<br/>without content" --> relay --> device
-  relay <-- "tasks and results" --> partner
-  device -- "fetches content" --> auth
-
-  classDef plan stroke-dasharray:5 5
-  class mobile,exch plan
+flowchart LR
+  A[Workspace API] --> B[Check caller and grant]
+  B --> C[(Commit run and outbox job)]
+  C --> D[Worker claims lease]
+  D --> E[Load permitted inputs]
+  E --> F[Execute workflow DAG]
+  F --> G[(Persist steps and draft)]
+  G --> H[Owner reviews draft]
+  F -->|Failure| I{Retry available?}
+  I -->|Yes| C
+  I -->|No| J[Dead job]
 ```
 
-Three rules matter most:
-
-1. **Every read and write passes the access policy.** Apps and agents follow the same rules.
-2. **Postgres is the source of truth.** The memory index can be rebuilt, and a lost Nostr notice only delays an update.
-3. **AI only proposes.** Documents and memories change after the user accepts.
+The retry arrow represents rescheduling the existing job. A worker crash can leave an external call completed before its result is saved. Account for repeated external calls when designing a tool.
 
 ## How a run works
+
+This sequence follows the synthetic document workflow in the [workspace guide](integration.md).
 
 ```mermaid
 sequenceDiagram
   actor U as User
-  participant C as LokaChat
-  participant W as LokaWord
+  participant C as Chat client
+  participant W as Document client
   participant A as API
   participant D as Postgres
   participant K as Worker
@@ -170,52 +107,24 @@ erDiagram
   runs ||--o| suggestions : "produces"
 ```
 
-Five tables stand alone: `outbox` (jobs), `access_log` (audit), `usage_daily` (limits), `devices` (notice keys) and `partner_tasks` (work for partners). A project is an entity too.
+A project is an entity. The diagram focuses on project data. Additional tables support the following operations.
 
-Entities are `person`, `project`, `document` and `task`, defined in [the versioned core ontology](../ontology/core.v1.yaml) and compiled for [runtime validation](ontology.md). Memory is the fifth kind and has its own table because it needs search. Relations are `belongs_to`, `mentions`, `assigned_to` and `derived_from`.
+| Responsibility | Tables |
+|---|---|
+| Delivery and recovery | `outbox`, `devices`, `partner_tasks` |
+| Audit and limits | `access_log`, `usage_daily`, `model_usage_daily` |
+| Operator changes | `control_policy`, `control_history` |
+| Optional vector retrieval | `memory_vectors` |
+
+Entities are `person`, `project`, `document` and `task`, defined in [the versioned core ontology](../ontology/core.v1.yaml) and compiled for [runtime validation](ontology.md). Memories use a separate searchable table. Relations are `belongs_to`, `mentions`, `assigned_to` and `derived_from`.
 
 The project is the unit of sharing: grants are given per project, and every source and memory belongs to one.
 
-## Device, LAN and cloud
+## Deployment boundaries
 
-This is the target. **The cloud API, worker and database exist today, and the worker can already use any relay**. The mobile app and LAN nodes come in phase 2.
+Run the API and worker against the same migrated database. Keep worker configuration consistent across replicas, including workflow definitions and model settings. Hatchet adds orchestration while PostgreSQL retains application state. Monitor the age of queued jobs even when the API responds.
 
-```mermaid
-flowchart LR
-  subgraph edge["Devices"]
-    direction TB
-    web["Web<br/>view, edit, start runs"]
-    phone["Mobile app<br/>holds keys, offline cache"]
-  end
-  subgraph lan["Company LAN"]
-    direction TB
-    lapi["Local API and worker"]
-    ldb[("Local Postgres")]
-    lrelay["LAN relay"]
-  end
-  subgraph cloud["Cloud"]
-    direction TB
-    capi["API"]
-    cwork["Worker"]
-    cdb[("Postgres")]
-    crelay["Public relay"]
-  end
-
-  web --> capi
-  capi --> cdb
-  cwork --> cdb
-  phone -.-> capi
-  phone -.-> lapi
-  lapi -.-> ldb
-  lapi -.-> lrelay
-  lrelay -. "approved encrypted notices only" .-> crelay
-  capi -.-> crelay
-
-  classDef plan stroke-dasharray:5 5
-  class phone,lapi,ldb,lrelay,crelay plan
-```
-
-LAN and cloud are meant to run the same code. Each run is scheduled by one side only. They cannot take over each other's runs while disconnected, or work would be done twice.
+Use [operator controls](control-plane.md) for admission and [operations telemetry](operations.md) for diagnosis. Pausing new work does not cancel in-flight provider requests or revoke Twin grants.
 
 ## Components
 
@@ -238,8 +147,8 @@ One repository and one package, running as two processes: API and worker. Splitt
 | Two people edit the same field | The first is saved, the second is kept in `entity_conflicts` for a person to decide |
 | Several workers want the same job | `FOR UPDATE SKIP LOCKED` lets only one claim it |
 | A worker crashes | Another takes over when the lease expires (30 seconds by default) |
-| A frozen worker wakes up | Its `fence` number is outdated, so its result is ignored |
-| A step fails | Only that step is retried; `run_steps` keeps one result per step |
+| A frozen worker wakes up | The lease fence prevents stale acknowledgment or retry |
+| A step fails | On retry, completed steps reuse persisted results from `run_steps` |
 | The user clicks twice | The same `idempotencyKey` returns the same run |
 | The user edits the text during a run | Accepting the suggestion creates a conflict and never overwrites the user's text |
 | A memory is deleted while being indexed | Work on one memory is serialized, and search results are checked against `memories` |
@@ -261,4 +170,4 @@ Document text is a single field for now, so two people editing the text at once 
 
 - Mem0 holds long-lived database connections. If one drops, the process exits and must be restarted.
 - Mem0 3.3.1 depends on zod 3, which has a high severity advisory ([GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5), memory exhaustion on very large collections) with no compatible fix upstream. Our own API uses zod 4 and limits request size.
-- Daily limits count runs and extractions, not tokens or money.
+- Per-user run and extraction quotas coexist with a separate optional daily model budget. See [accounting](operations.md#accounting-and-admission).

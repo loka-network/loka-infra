@@ -1,5 +1,25 @@
 # Memory retrieval and LiteLLM
 
+## Workspace memory lifecycle
+
+```mermaid
+flowchart TD
+  A[Authorized source] --> B[Request extraction]
+  B --> C[Worker proposes candidates]
+  C --> D{Owner review}
+  D -->|Reject| E[No active memory]
+  D -->|Accept or edit and accept| F[(PostgreSQL memories)]
+  G[Manual memory] --> F
+  F --> H[Postgres keyword search]
+  F --> I[Optional index synchronization]
+  I --> J[Hybrid vector search or Mem0]
+  J --> K[Check current records and permissions]
+  H --> K
+  K --> L[Visible active memories]
+```
+
+Treat index matches as candidates. The [memory module](../src/modules/memories.ts) checks current records so expired or superseded entries cannot become authoritative through stale search hits. [Twin collaboration](twin.md) reads delegated context separately.
+
 Choose the same MEMORY_INDEX on the API and all workers. The default postgres mode works without a model or a vector extension. Run npm run migrate before deploying this release. Migration 004 creates a GIN index on memory text. Schedule a maintenance window for large tables because index creation can block writes.
 
 | Mode | Retrieval | External processing |

@@ -2,6 +2,20 @@
 
 [Core v1](../ontology/core.v1.yaml) defines the contract for entity creation, partial updates and directed relation writes. The API and worker load [the compiled artifact](../src/core/ontology.generated.json) at startup. Python runs only during development and CI. GET /healthz reports the deployed ontologyVersion.
 
+## From schema to write
+
+```mermaid
+flowchart LR
+  A[core.v1.yaml] --> B[Python compiler]
+  B --> C[ontology.generated.json]
+  C --> D[TypeScript validator]
+  E[Entity or relation request] --> D
+  D -->|Valid shape| F[Apply project access and persistence checks]
+  D -->|Invalid| G[Reject write]
+```
+
+For example, a task can be `assigned_to` a person. Reversing the endpoints changes the meaning and fails validation. A valid relation still requires authorization. The schema gives workspace clients a shared vocabulary. Twin consent and memory retrieval have separate enforcement paths.
+
 ## Source and scope
 
 The build embeds the loader, model, engine and verb syntax modules from [loka-platform at 996b1ca](https://github.com/loka-network/loka-platform/tree/996b1ca8fee18d8dc75f9511440c0cff9c98120f/services/ontology). The local package exports a smaller interface. The engine, action, override and path tests use local copies of the upstream examples. When refreshing the engine, review changes to all four files together and rerun both suites.

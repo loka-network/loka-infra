@@ -1,6 +1,6 @@
 # Loka Infrastructure
 
-The shared layer that lets LokaChat, LokaWord and future apps use the same projects, documents and memories with the user's permission, and lets several AI agents work in parallel.
+Loka Infra provides a project workspace API and a separate bridge to Twin for LokaChat and LokaWorld. Start with the [system map](#architecture), [Twin request flows](docs/twin.md) and [release checklist](docs/roadmap.md).
 
 > **Phase 7** adds the [control plane](docs/control-plane.md) at `/control`. It is disabled by default. Apply migration 007 on every shared database before upgrading API or worker processes.
 
@@ -21,7 +21,9 @@ npm install
 npm run demo
 ```
 
-The demo uses a temporary database and walks through the whole flow: LokaChat saves a message, LokaWord is denied without a grant, the user grants access once, three steps draft a document in parallel, and the user accepts the result.
+The demo uses a temporary database. A chat client saves a message, a document client requests access, and the owner grants it. Parallel steps prepare a draft for approval. This exercise uses synthetic workspace clients.
+
+
 
 To run the service locally:
 
@@ -34,84 +36,26 @@ The default model is a stub: it **does not call any AI** and only arranges the i
 
 ## Architecture
 
-Solid lines are implemented; dashed lines are planned. The API for LokaChat and LokaWord is ready, but the products themselves are not connected yet.
-
 ```mermaid
 flowchart TB
-  subgraph apps["Applications"]
-    direction LR
-    chat["LokaChat web"]
-    word["LokaWord web"]
-    mobile["Mobile app"]
-    exch["Cash flow exchange<br/>separate ledger and matching"]
-  end
-
-  subgraph api["API process"]
-    direction LR
-    auth["Token check"]
-    http["HTTP API"]
-  end
-
-  subgraph core["Core"]
-    policy{{"Access policy<br/>denies by default"}}
-    direction LR
-    onto["Ontology<br/>people, projects,<br/>documents, tasks"]
-    mem["Memories and<br/>candidates"]
-    src["Sources"]
-    runs["Runs and<br/>suggestions"]
-  end
-
-  subgraph data["Postgres"]
-    direction LR
-    facts[("Business data<br/>source of truth")]
-    audit[("Access log<br/>no content")]
-    outbox[("Outbox<br/>jobs to run")]
-    vec[("pgvector<br/>rebuildable index")]
-  end
-
-  subgraph work["Worker process, one or many"]
-    direction LR
-    disp["Job dispatcher<br/>leases and retries"]
-    dag["Parallel steps<br/>in-process or Hatchet"]
-    ext["Memory extraction"]
-    idx["Memory index<br/>BM25, hybrid or Mem0"]
-  end
-
-  model["AI model service"]
-
-  subgraph net["Nostr"]
-    direction LR
-    gw["Gateway in the worker<br/>encrypts, sends, receives"]
-    relay["Relay<br/>private, LAN or public"]
-    device["User's devices"]
-    partner["Partner organizations"]
-  end
-
-  chat --> auth
-  word --> auth
-  mobile -.-> auth
-  exch -. "approved results only" .-> auth
-  auth --> http --> policy
-  policy --> onto & mem & src & runs
-  policy --> audit
-  onto & mem & src & runs --> facts
-  mem & runs -- "same transaction" --> outbox
-  outbox --> disp
-  disp --> dag & ext & idx
-  dag & ext -- "checked again" --> policy
-  dag & ext --> model
-  idx --> vec
-  idx -- "embeddings" --> model
-  disp --> gw
-  gw -- "change notices<br/>without content" --> relay --> device
-  relay <-- "tasks and results" --> partner
-  device -- "fetches content" --> auth
-
-  classDef plan stroke-dasharray:5 5
-  class mobile,exch plan
+  Chat[LokaChat proxy] -->|Owner session| B[Infra /bridge]
+  World[LokaWorld backend] -->|Delegated token| B
+  World -->|OAuth and direct routing| T[Twin API]
+  B -->|Scoped reads and writes| T
+  B -. Optional summary review .-> M[Model provider or LiteLLM]
+  Apps[Workspace clients] -->|App JWT| API[Infra /v1]
+  API --> DB[(PostgreSQL and outbox)]
+  DB --> W[Worker]
+  W --> R[Inline or Hatchet execution]
+  R --> M
+  W -. Optional delivery .-> N[Nostr relays]
+  Admin[Operator] --> CP[Optional /control]
+  CP --> DB
 ```
 
-More diagrams (run sequence, access decision, data model, deployment) are in [Architecture](docs/architecture.md).
+The workspace app ID `lokaword` belongs to the document example. LokaWorld uses the Twin bridge. A grant in one path does not grant access in the other.
+
+### Source map
 
 | Folder | Contents |
 |---|---|
@@ -125,11 +69,13 @@ More diagrams (run sequence, access decision, data model, deployment) are in [Ar
 
 ## Documentation
 
-- [Architecture and concurrency](docs/architecture.md)
-- [Privacy and access](docs/privacy.md)
-- [Integration guide](docs/integration.md)
-- [Nostr and protocol](docs/nostr.md)
-- [Roadmap](docs/roadmap.md)
+| Task | Guides |
+|---|---|
+| Trace a request or debug a retry | [Architecture and data model](docs/architecture.md) · [Workflow runtime](docs/workflows.md) |
+| Connect a product | [Twin and pilot routing](docs/twin.md) · [Workspace API](docs/integration.md) |
+| Model project data | [Ontology](docs/ontology.md) · [Memory lifecycle](docs/memory.md) |
+| Review data exposure | [Privacy](docs/privacy.md) · [Nostr](docs/nostr.md) |
+| Operate a release | [Control plane](docs/control-plane.md) · [Cost and evaluation](docs/operations.md) · [Acceptance gates](docs/roadmap.md) |
 
 ## Commands
 

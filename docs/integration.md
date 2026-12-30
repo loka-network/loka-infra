@@ -1,4 +1,6 @@
-# Integration guide
+# Workspace integration guide
+
+These examples use `lokachat` and `lokaword` as workspace app IDs. For LokaWorld OAuth or LokaChat grant management, follow the [Twin guide](twin.md).
 
 ## Access tokens
 
@@ -23,7 +25,7 @@ const ws = loka.workspace(workspaceId);
 
 The client ships with this repository and is not published to npm yet. CORS is not enabled, so call the API from your backend.
 
-## In LokaChat
+## Chat workspace client
 
 ```ts
 // 1. The user creates a project
@@ -46,7 +48,7 @@ const { items } = await ws.listCandidates(project.id); // show them to the user
 await ws.decideCandidate(items[0].id, 'accept');
 ```
 
-## In LokaWord
+## Document workspace client
 
 ```ts
 const doc = await ws.createEntity({ type: 'document', projectId, level: 'L2', data: { title: 'Proposal' } });
@@ -105,6 +107,8 @@ These paths start with `/v1/workspaces/:ws`.
 | POST | `/memories/search` | Search |
 | GET | `/memories/:id` | Read one. Corrected memories return 404 |
 | DELETE | `/memories/:id` | Delete permanently |
+| GET | `/workflows` | Discover available workflows |
+
 | POST | `/runs` | Start a run |
 | GET | `/runs/:id` | Progress and suggestion |
 | POST | `/suggestions/:id/decide` | `accept` or `reject` |
